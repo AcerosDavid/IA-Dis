@@ -124,14 +124,15 @@ class AplicacionDesk(tk.Tk):
         self.configure(bg=T["bg"])
         self._icono()
 
-        # Estado
+        # Estado de procesamiento y selección
         self._gestor: GestorJobs | None = None
-        self._job_actual: int | None = None
+        self._job_en_proceso: int | None = None     # Job analizándose actualmente
+        self._job_seleccionado: int | None = None   # Job seleccionado en UI / historial
         self._poll_id = None
         self._t_inicio = 0.0
         self._cargando = False  # evita doble carga
 
-        # Player
+        # Reproductor
         self._player_cap = None
         self._player_playing = False
         self._player_frame = 0
@@ -139,6 +140,10 @@ class AplicacionDesk(tk.Tk):
         self._player_fps = 30.0
         self._player_after = None
         self._player_photo = None
+        self._player_vel_idx = 2  # x1.0 por defecto
+        self._player_seeking = False
+        self._user_dragging_slider = False
+        self._canvas_img_id = None
 
         self._crear_ui()
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
@@ -199,11 +204,23 @@ class AplicacionDesk(tk.Tk):
         lbl(inner, textvariable=self.var_fuente, font=("Segoe UI", 9),
             fg=T["text_dim"]).pack(side="left", padx=16)
 
+        self.b_topo = btn(inner, "🗺 Control Topológico", self._abrir_mapa_topologico, "accent")
+        self.b_topo.pack(side="right", padx=6)
+
+    def _abrir_mapa_topologico(self) -> None:
+        from src.ui.topo_dispatch_view import TopologicalDispatchView
+        if hasattr(self, "_topo_win") and self._topo_win is not None and self._topo_win.winfo_exists():
+            self._topo_win.deiconify()
+            self._topo_win.lift()
+            self._topo_win.focus_force()
+            return
+        self._topo_win = TopologicalDispatchView(self, self.config_app)
+
     def _cuerpo(self) -> None:
         cuerpo = tk.Frame(self, bg=T["bg"])
         cuerpo.grid(row=1, column=0, sticky="nsew", padx=10, pady=10)
-        cuerpo.columnconfigure(0, weight=3)
-        cuerpo.columnconfigure(1, weight=0, minsize=300)
+        cuerpo.columnconfigure(0, weight=2)  # Video más pequeño (weight 2 en lugar de 3)
+        cuerpo.columnconfigure(1, weight=0, minsize=350)  # Panel lateral más ancho
         cuerpo.rowconfigure(0, weight=1)
 
         self._panel_video(cuerpo)
@@ -226,32 +243,45 @@ class AplicacionDesk(tk.Tk):
         # Controles del reproductor
         ctrl = tk.Frame(cont, bg=T["panel_alt"])
         ctrl.grid(row=1, column=0, sticky="ew")
-        ctrl.columnconfigure(2, weight=1)
+        ctrl.columnconfigure(3, weight=1)
 
         self.b_play = btn(ctrl, "▶", self._player_play_pause, "accent", width=3)
-        self.b_play.grid(row=0, column=0, padx=6, pady=6)
+        self.b_play.grid(row=0, column=0, padx=(6, 2), pady=6)
         self.b_play.configure(state="disabled", bg=T["border"], fg=T["text_dim"],
                                activebackground=T["border"])
 
         self.b_stop = btn(ctrl, "■", self._player_stop, "danger", width=3)
-        self.b_stop.grid(row=0, column=1, padx=(0, 6), pady=6)
+        self.b_stop.grid(row=0, column=1, padx=2, pady=6)
         self.b_stop.configure(state="disabled", bg=T["border"], fg=T["text_dim"],
                                activebackground=T["border"])
+
+        # Botón de velocidad — cicla entre x0.25, x0.5, x1, x2, x4, x8
+        self.b_vel = tk.Button(ctrl, text="x1", command=self._player_vel_ciclar,
+                                font=("Segoe UI", 8, "bold"),
+                                bg=T["border"], fg=T["text_dim"],
+                                activebackground=T["panel_alt"],
+                                activeforeground=T["text"],
+                                bd=0, relief="flat", padx=10, pady=7,
+                                state="disabled", cursor="hand2", width=5)
+        self.b_vel.grid(row=0, column=2, padx=2, pady=6)
 
         self.slider = tk.Scale(ctrl, from_=0, to=100, orient="horizontal",
                                command=self._player_seek, bg=T["panel_alt"],
                                fg=T["text"], troughcolor=T["track"],
                                highlightthickness=0, bd=0, showvalue=False,
-                               sliderrelief="flat")
-        self.slider.grid(row=0, column=2, sticky="ew", padx=4, pady=6)
+                               sliderrelief="flat", state="disabled")
+        self.slider.grid(row=0, column=3, sticky="ew", padx=4, pady=6)
+        self.slider.bind("<ButtonPress-1>", self._on_slider_press)
+        self.slider.bind("<ButtonRelease-1>", self._on_slider_release)
 
         self.var_tiempo = tk.StringVar(value="0:00 / 0:00")
         lbl(ctrl, textvariable=self.var_tiempo, font=("Segoe UI", 8),
-            fg=T["text_dim"], bg=T["panel_alt"]).grid(row=0, column=3, padx=8)
+            fg=T["text_dim"], bg=T["panel_alt"]).grid(row=0, column=4, padx=8)
 
     def _dibujar_placeholder(self) -> None:
         c = self.canvas
         c.delete("all")
+        self._canvas_img_id = None
         self.canvas.after(50, self._dibujar_placeholder_delayed)
 
     def _dibujar_placeholder_delayed(self) -> None:
@@ -261,6 +291,8 @@ class AplicacionDesk(tk.Tk):
         if w < 10 or h < 10:
             self.canvas.after(100, self._dibujar_placeholder_delayed)
             return
+        c.delete("all")
+        self._canvas_img_id = None
         c.create_text(w // 2, h // 2 - 10,
                        text="Carga un video para comenzar",
                        font=("Segoe UI", 14), fill="#64748b")
@@ -271,6 +303,7 @@ class AplicacionDesk(tk.Tk):
     def _dibujar_progreso(self, pct, frame, total, fps, activos) -> None:
         c = self.canvas
         c.delete("all")
+        self._canvas_img_id = None
         w = c.winfo_width()
         h = c.winfo_height()
         if w < 10:
@@ -299,6 +332,8 @@ class AplicacionDesk(tk.Tk):
 
     def _dibujar_completado(self) -> None:
         c = self.canvas
+        c.delete("all")
+        self._canvas_img_id = None
         w = c.winfo_width()
         h = c.winfo_height()
         if w < 10:
@@ -332,6 +367,11 @@ class AplicacionDesk(tk.Tk):
                     lambda e: canvas_s.configure(scrollregion=canvas_s.bbox("all")))
         canvas_s.bind("<Configure>",
                         lambda e: canvas_s.itemconfigure("all", width=e.width))
+
+        def _on_mousewheel(event):
+            canvas_s.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        panel.bind("<Enter>", lambda e: canvas_s.bind_all("<MouseWheel>", _on_mousewheel))
+        panel.bind("<Leave>", lambda e: canvas_s.unbind_all("<MouseWheel>"))
 
         self._panel_metricas(inner)
         self._panel_config(inner)
@@ -423,87 +463,245 @@ class AplicacionDesk(tk.Tk):
                            bd=0, highlightthickness=0, anchor="w").pack(fill="x", pady=1)
 
     def _panel_historial(self, parent) -> None:
-        seccion(parent, "Historial")
+        f = tk.Frame(parent, bg=T["panel"])
+        f.pack(fill="x", padx=10, pady=(0, 8))
 
-        self.hist_frame = tk.Frame(parent, bg=T["panel"])
-        self.hist_frame.pack(fill="x", padx=10, pady=8)
+        # Header con botón de actualizar
+        hdr = tk.Frame(f, bg=T["panel"])
+        hdr.pack(fill="x")
+        lbl(hdr, text="Historial", font=("Segoe UI", 9, "bold"),
+            fg=T["text"]).pack(side="left")
+        tk.Frame(hdr, bg=T["border"], height=1).pack(side="bottom", fill="x")
+
+        # Contenedor scrollable de tarjetas
+        self.hist_frame = tk.Frame(f, bg=T["panel"])
+        self.hist_frame.pack(fill="x", pady=(6, 0))
         self._hist_items: dict[int, tk.Frame] = {}
+        self._hist_jobs_cache: list[dict] = []
 
     def _refrescar_historial(self) -> None:
         if self._gestor is None:
             return
-        for item in self._hist_items.values():
-            item.destroy()
-        self._hist_items.clear()
-
         jobs = self._gestor.listar_jobs()
-        if not jobs:
-            lbl(self.hist_frame, text="Aún no hay análisis",
-                font=("Segoe UI", 8), fg=T["text_dim"], bg=T["panel"]).pack(pady=8)
-            return
 
+        # IDs actuales en DB
+        ids_db = {j["id"] for j in jobs}
+        # IDs actualmente en pantalla
+        ids_ui = set(self._hist_items.keys())
+
+        # Eliminar los que ya no están en DB
+        for jid in ids_ui - ids_db:
+            if jid in self._hist_items:
+                self._hist_items[jid].destroy()
+                del self._hist_items[jid]
+
+        # Agregar o actualizar cada job, manteniendo orden
         for job in jobs:
-            self._crear_item_historial(job)
+            jid = job["id"]
+            if jid not in self._hist_items:
+                self._hist_items[jid] = self._crear_item_historial(job)
+            else:
+                self._actualizar_item_historial(job)
+            self._hist_items[jid].pack(fill="x", pady=2)
 
-    def _crear_item_historial(self, job) -> None:
+        # Si no hay nada, mostrar mensaje vacío
+        if not jobs:
+            if not hasattr(self, "_hist_vacio") or not self._hist_vacio.winfo_exists():
+                self._hist_vacio = lbl(
+                    self.hist_frame, text="Aún no hay análisis",
+                    font=("Segoe UI", 8), fg=T["text_dim"], bg=T["panel"])
+                self._hist_vacio.pack(pady=8)
+        else:
+            if hasattr(self, "_hist_vacio"):
+                try:
+                    self._hist_vacio.destroy()
+                except Exception:
+                    pass
+
+        self._actualizar_seleccion_historial()
+
+    def _actualizar_seleccion_historial(self) -> None:
+        """Actualiza el borde visual de las tarjetas según el job seleccionado."""
+        for jid, item in self._hist_items.items():
+            if not item.winfo_exists():
+                continue
+            if jid == self._job_seleccionado:
+                item.configure(highlightbackground=T["accent"], highlightthickness=2)
+            else:
+                item.configure(highlightbackground=T["border"], highlightthickness=1)
+
+    def _crear_item_historial(self, job: dict) -> tk.Frame:
         estado_txt, estado_color, estado_sym = ESTADO_INFO.get(
             job["estado"], ("?", T["text_dim"], "?"))
+        completado = job["estado"] == "completado" and job["video_disponible"]
+        es_seleccionado = job["id"] == self._job_seleccionado
 
         item = tk.Frame(self.hist_frame, bg=T["panel_alt"],
-                        highlightthickness=1, highlightbackground=T["border"],
+                        highlightthickness=2 if es_seleccionado else 1,
+                        highlightbackground=T["accent"] if es_seleccionado else T["border"],
                         cursor="hand2")
         item.pack(fill="x", pady=2)
 
-        # Fila superior
+        # Fila superior: símbolo + nombre + estado
         top = tk.Frame(item, bg=T["panel_alt"])
-        top.pack(fill="x", padx=6, pady=(3, 0))
+        top.pack(fill="x", padx=8, pady=(4, 0))
 
-        tk.Label(top, text=estado_sym, font=("Segoe UI", 9), fg=estado_color,
-                 bg=T["panel_alt"]).pack(side="left")
+        item._sym_lbl = tk.Label(top, text=estado_sym, font=("Segoe UI", 10),
+                                  fg=estado_color, bg=T["panel_alt"])
+        item._sym_lbl.pack(side="left")
 
-        nombre = job["nombre"][:24]
-        lbl(top, text=nombre, font=("Segoe UI", 8, "bold"), fg=T["text"],
-            bg=T["panel_alt"]).pack(side="left", padx=4)
+        nombre = job["nombre"]
+        if len(nombre) > 22:
+            nombre = nombre[:20] + "…"
+        item._nom_lbl = lbl(top, text=nombre, font=("Segoe UI", 8, "bold"),
+                             fg=T["text"], bg=T["panel_alt"])
+        item._nom_lbl.pack(side="left", padx=4)
 
-        lbl(top, text=estado_txt, font=("Segoe UI", 7), fg=estado_color,
-            bg=T["panel_alt"]).pack(side="right")
+        item._est_lbl = lbl(top, text=estado_txt, font=("Segoe UI", 7, "bold"),
+                             fg=estado_color, bg=T["panel_alt"])
+        item._est_lbl.pack(side="right")
 
-        # Fila info
+        # Fila inferior: info + acción
         bot = tk.Frame(item, bg=T["panel_alt"])
-        bot.pack(fill="x", padx=6, pady=(0, 3))
+        bot.pack(fill="x", padx=8, pady=(2, 4))
 
-        if job["total_eventos"]:
-            lbl(bot, text=f"{job['total_eventos']} eventos", font=("Segoe UI", 7),
-                fg=T["text_dim"], bg=T["panel_alt"]).pack(side="left")
-        elif job["estado"] == "procesando":
+        item._info_lbl = lbl(bot, text=self._hist_info_text(job),
+                              font=("Segoe UI", 7), fg=T["text_dim"], bg=T["panel_alt"])
+        item._info_lbl.pack(side="left")
+
+        if completado:
+            lbl(bot, text="▶ Ver", font=("Segoe UI", 7, "bold"),
+                fg=T["accent"], bg=T["panel_alt"]).pack(side="right")
+        elif job["estado"] == "error":
+            lbl(bot, text="Detalle", font=("Segoe UI", 7),
+                fg=T["danger"], bg=T["panel_alt"]).pack(side="right")
+
+        # Barra de progreso (visible mientras procesa)
+        item._bar = tk.Canvas(item, height=3, bg=T["track"], highlightthickness=0)
+        if job["estado"] in ("procesando", "pendiente", "generando_video"):
+            item._bar.pack(fill="x", padx=0, pady=0)
+            self._dibujar_barra_hist(item._bar, job["progreso"] or 0)
+        item._estado_cache = job["estado"]
+
+        # Cualquier tarjeta se puede hacer clic para seleccionar y ver o eliminar
+        jid = job["id"]
+        for w in self._todos_hijos(item):
+            w.bind("<Button-1>", lambda e, j=jid: self._ver_historial(j))
+
+        return item
+
+    def _actualizar_item_historial(self, job: dict) -> None:
+        item = self._hist_items.get(job["id"])
+        if item is None or not item.winfo_exists():
+            return
+
+        estado_txt, estado_color, estado_sym = ESTADO_INFO.get(
+            job["estado"], ("?", T["text_dim"], "?"))
+        completado = job["estado"] == "completado" and job["video_disponible"]
+
+        # Solo actualizar si cambió el estado
+        if getattr(item, "_estado_cache", None) != job["estado"]:
+            item._estado_cache = job["estado"]
+            item._sym_lbl.configure(text=estado_sym, fg=estado_color)
+            item._est_lbl.configure(text=estado_txt, fg=estado_color)
+
+            # Mostrar/ocultar barra
+            if job["estado"] in ("procesando", "pendiente", "generando_video"):
+                item._bar.pack(fill="x")
+            else:
+                item._bar.pack_forget()
+
+        # Actualizar barra e info siempre
+        item._info_lbl.configure(text=self._hist_info_text(job))
+        if job["estado"] in ("procesando", "pendiente", "generando_video"):
+            self._dibujar_barra_hist(item._bar, job["progreso"] or 0)
+
+    def _hist_info_text(self, job: dict) -> str:
+        if job["estado"] in ("procesando", "generando_video"):
             pct = job["progreso"] or 0
-            lbl(bot, text=f"{pct:.0f}% procesando", font=("Segoe UI", 7),
-                fg=T["accent"], bg=T["panel_alt"]).pack(side="left")
+            return f"{pct:.0f}%  frame {job['frame_actual']}/{job['total_frames'] or '?'}"
+        if job["estado"] == "pendiente":
+            return "En cola de espera..."
+        if job["estado"] == "completado":
+            evts = job.get("total_eventos") or 0
+            dur = job.get("duracion_seg") or 0
+            mins = int(dur // 60)
+            segs = int(dur % 60)
+            return f"{mins}:{segs:02d} min  •  {evts} eventos"
+        if job["estado"] == "error":
+            msg = job.get("error_msg") or "Error en el procesamiento"
+            return msg[:28] + ("…" if len(msg) > 28 else "")
+        if job["estado"] == "cancelado":
+            return "Cancelado por el usuario"
+        return ""
 
-        if job["estado"] == "completado" and job["video_disponible"]:
-            lbl(bot, text="✓ ver", font=("Segoe UI", 7), fg=T["success"],
-                bg=T["panel_alt"]).pack(side="right")
+    def _dibujar_barra_hist(self, canvas: tk.Canvas, pct: float) -> None:
+        canvas.delete("all")
+        w = canvas.winfo_width()
+        if w < 2:
+            return
+        fw = int(w * pct / 100)
+        if fw > 0:
+            canvas.create_rectangle(0, 0, fw, 3, fill=T["accent"], outline="")
 
-        # Click para ver
-        if job["estado"] == "completado" and job["video_disponible"]:
-            for w in (item, top, bot):
-                w.bind("<Button-1>", lambda e, jid=job["id"]: self._ver_historial(jid))
+    def _todos_hijos(self, widget) -> list:
+        """Retorna el widget y todos sus descendientes."""
+        result = [widget]
+        for child in widget.winfo_children():
+            result.extend(self._todos_hijos(child))
+        return result
 
-        self._hist_items[job["id"]] = item
+    # ── Barra de eventos (abajo) ───────────────────────────────────────────────
 
     def _ver_historial(self, job_id: int) -> None:
-        """Carga un video del historial en el reproductor."""
+        """Carga un video del historial en el reproductor o muestra info del job."""
         if self._gestor is None:
             return
         jobs = self._gestor.listar_jobs()
         job = next((j for j in jobs if j["id"] == job_id), None)
-        if job and job["ruta_salida"] and os.path.exists(job["ruta_salida"]):
-            self._job_actual = job_id
-            self.var_fuente.set(job["nombre"])
-            self._player_cargar(job["ruta_salida"])
-            self._refrescar_historial()
+        if not job:
+            return
 
-    # ── Barra de eventos (abajo) ───────────────────────────────────────────────
+        self._job_seleccionado = job_id
+        self.var_fuente.set(job["nombre"])
+        self.b_eliminar.configure(state="normal", bg=T["danger"], fg="white",
+                                   activebackground=T["danger"])
+
+        # Actualizar métricas del job seleccionado
+        self.var_frames.set(f"{job['frame_actual']}/{job['total_frames'] or '?'}")
+        self.var_dets.set(str(job.get("total_detecciones") or 0))
+        self.var_eventos.set(str(job.get("total_eventos") or 0))
+        self.var_activos.set(str(job.get("total_unicos") or 0))
+        self.var_ciclos.set("—")
+        self.var_fps.set(f"{job.get('fps_video') or 0:.1f}")
+        self.var_progreso.set(f"{job.get('progreso') or 0:.0f}%")
+        self._dibujar_barra(job.get("progreso") or 0)
+        self._actualizar_seleccion_historial()
+
+        # Si el video procesado existe, cargarlo en el reproductor
+        if job["ruta_salida"] and os.path.exists(job["ruta_salida"]):
+            self._player_cargar(job["ruta_salida"])
+        else:
+            self._player_detener()
+            self._player_limpiar()
+            c = self.canvas
+            c.delete("all")
+            self._canvas_img_id = None
+            w = max(320, c.winfo_width())
+            h = max(240, c.winfo_height())
+            estado = job.get("estado", "desconocido")
+            color_txt = T["danger"] if estado == "error" else T["warning"]
+            c.create_text(w // 2, h // 2 - 14,
+                          text=f"Análisis: {estado.upper()}",
+                          font=("Segoe UI", 14, "bold"), fill=color_txt)
+            info_txt = job.get("error_msg") or ("Video no disponible para este análisis" if estado != "error" else "")
+            if info_txt:
+                c.create_text(w // 2, h // 2 + 14,
+                              text=info_txt[:70],
+                              font=("Segoe UI", 9), fill="#64748b")
+            c.create_text(w // 2, h // 2 + 38,
+                          text="Puedes eliminar este registro pulsando 'Eliminar'",
+                          font=("Segoe UI", 8), fill="#94a3b8")
 
     def _barra_eventos(self) -> None:
         cont = tk.Frame(self, bg=T["panel"], highlightthickness=1,
@@ -513,20 +711,24 @@ class AplicacionDesk(tk.Tk):
 
         seccion(cont, "Eventos detectados")
 
-        cols = ("tipo", "maquina", "id", "conf")
-        self.tabla = ttk.Treeview(cont, columns=cols, show="headings", height=6)
+        # Mejorada: más columnas con más información
+        cols = ("tipo", "maquina", "id", "timestamp", "frame", "conf", "bbox")
+        self.tabla = ttk.Treeview(cont, columns=cols, show="headings", height=8)
         for col, titulo, ancho in [
-            ("tipo", "Tipo", 130),
-            ("maquina", "Máquina", 120),
-            ("id", "ID", 60),
-            ("conf", "Confianza", 90),
+            ("tipo", "Tipo", 100),
+            ("maquina", "Máquina", 100),
+            ("id", "ID", 50),
+            ("timestamp", "Tiempo", 80),
+            ("frame", "Frame", 60),
+            ("conf", "Conf", 60),
+            ("bbox", "Posición", 150),
         ]:
             self.tabla.heading(col, text=titulo)
             self.tabla.column(col, width=ancho, anchor="w")
 
-        self.tabla.tag_configure("APARICION", foreground=T["success"])
-        self.tabla.tag_configure("DESAPARICION", foreground=T["danger"])
-        self.tabla.tag_configure("ZONA", foreground=T["warning"])
+        self.tabla.tag_configure("APARICION", foreground=T["success"], background="#dcfce7")
+        self.tabla.tag_configure("DESAPARICION", foreground=T["danger"], background="#fee2e2")
+        self.tabla.tag_configure("ZONA", foreground=T["warning"], background="#fef3c7")
 
         sb = ttk.Scrollbar(cont, orient="horizontal", command=self.tabla.xview)
         self.tabla.configure(xscrollcommand=sb.set)
@@ -535,9 +737,19 @@ class AplicacionDesk(tk.Tk):
 
     def _insertar_evento(self, ev: EventoUI) -> None:
         conf = f"{ev.confianza:.2f}" if ev.confianza is not None else "—"
-        self.tabla.insert("", "end", values=(ev.tipo, ev.maquina or "—",
-                                              str(ev.track_id), conf),
-                          tags=(ev.tipo,))
+        timestamp = ev.timestamp if ev.timestamp else "—"
+        frame = str(ev.frame) if ev.frame else "—"
+        bbox = f"({ev.bbox[0]:.0f},{ev.bbox[1]:.0f})" if ev.bbox else "—"
+
+        self.tabla.insert("", "end", values=(
+            ev.tipo,
+            ev.maquina or "—",
+            str(ev.track_id),
+            timestamp,
+            frame,
+            conf,
+            bbox,
+        ), tags=(ev.tipo,))
         if len(self.tabla.get_children()) > 200:
             self.tabla.delete(self.tabla.get_children()[0])
 
@@ -580,13 +792,16 @@ class AplicacionDesk(tk.Tk):
                 track_skip=int(self.var_skip.get()),
                 track_imgsz=int(self.var_imgsz.get()),
             )
-            self._job_actual = info["job_id"]
+            self._job_en_proceso = info["job_id"]
+            self._job_seleccionado = info["job_id"]
             self._t_inicio = time.perf_counter()
-            self.var_fuente.set(info["nombre"])
+            self.var_fuente.set(f"Analizando: {info['nombre']}")
             self.b_detener.configure(state="normal", bg=T["danger"], fg="white",
                                        activebackground=T["danger"])
             self.b_eliminar.configure(state="disabled", bg=T["border"], fg=T["text_dim"],
                                        activebackground=T["border"])
+            self._player_detener()
+            self._player_limpiar()
             self._dibujar_progreso(0, 0, info["total_frames"], 0, 0)
             self._refrescar_historial()
         except Exception as e:
@@ -595,19 +810,22 @@ class AplicacionDesk(tk.Tk):
             self._cargando = False
 
     def _detener(self) -> None:
-        if self._job_actual is None or self._gestor is None:
+        if self._job_en_proceso is None or self._gestor is None:
             return
-        self._gestor.cancelar_job(self._job_actual)
+        self._gestor.cancelar_job(self._job_en_proceso)
         self.b_detener.configure(state="disabled", bg=T["border"], fg=T["text_dim"],
                                    activebackground=T["border"])
 
     def _eliminar(self) -> None:
-        if self._job_actual is None or self._gestor is None:
+        if self._job_seleccionado is None or self._gestor is None:
             return
-        if not messagebox.askyesno("Eliminar", "¿Eliminar este análisis y sus archivos?"):
+        if not messagebox.askyesno("Eliminar", "¿Eliminar este análisis y sus archivos asociados?"):
             return
-        self._gestor.eliminar_job(self._job_actual)
-        self._job_actual = None
+        jid = self._job_seleccionado
+        if self._job_en_proceso == jid:
+            self._detener()
+        self._gestor.eliminar_job(jid)
+        self._job_seleccionado = None
         self.var_fuente.set("Sin video cargado")
         self._player_detener()
         self._player_limpiar()
@@ -627,8 +845,9 @@ class AplicacionDesk(tk.Tk):
 
     def _poll(self) -> None:
         self._poll_id = None
-        if self._gestor is not None and self._job_actual is not None:
-            info = self._gestor.obtener_estado(self._job_actual)
+        # Solo monitorear progreso si hay un análisis en segundo plano
+        if self._gestor is not None and self._job_en_proceso is not None:
+            info = self._gestor.obtener_estado(self._job_en_proceso)
             if info is not None:
                 self._actualizar_metricas(info)
 
@@ -636,16 +855,20 @@ class AplicacionDesk(tk.Tk):
                     self._dibujar_progreso(info.progreso, info.frame_actual,
                                             info.total_frames, info.fps, info.activos)
                     # Drenar eventos
-                    for ev in self._gestor.drenar_eventos(self._job_actual):
+                    for ev in self._gestor.drenar_eventos(self._job_en_proceso):
                         self._insertar_evento(ev)
 
                 elif info.estado == "completado":
+                    # Completado: ejecutar una sola vez y desenganchar
                     self._on_completado(info)
+                    self._job_en_proceso = None
 
                 elif info.estado in ("error", "cancelado"):
+                    # Error o cancelado: ejecutar una sola vez y desenganchar
                     self._on_error(info)
+                    self._job_en_proceso = None
 
-        # Refrescar historial siempre
+        # Refrescar historial
         self._refrescar_historial()
         self._poll_id = self.after(500, self._poll)
 
@@ -675,11 +898,11 @@ class AplicacionDesk(tk.Tk):
                                    activebackground=T["border"])
         self.b_eliminar.configure(state="normal", bg=T["danger"], fg="white",
                                     activebackground=T["danger"])
-        elapsed = time.perf_counter() - self._t_inicio
-        self._dibujar_completado()
-        # Cargar el video procesado en el reproductor
+        self.var_fuente.set(info.nombre)
         if info.ruta_salida and os.path.exists(info.ruta_salida):
             self._player_cargar(info.ruta_salida)
+        else:
+            self._dibujar_completado()
         self._refrescar_historial()
 
     def _on_error(self, info) -> None:
@@ -694,47 +917,97 @@ class AplicacionDesk(tk.Tk):
 
     # ── Reproductor ──────────────────────────────────────────────────────────────
 
+    VELOCIDADES = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
+    VEL_LABELS  = ["x0.25", "x0.5", "x1", "x2", "x4", "x8"]
+    VEL_DEFAULT = 2   # índice de x1.0
+
+    def _on_slider_press(self, event) -> None:
+        self._user_dragging_slider = True
+
+    def _on_slider_release(self, event) -> None:
+        self._user_dragging_slider = False
+        self._player_seek(str(self.slider.get()))
+
     def _player_cargar(self, ruta: str) -> None:
+        """Abre el video y prepara el reproductor."""
         self._player_detener()
-        self._player_limpiar()
         if self._player_cap is not None:
             self._player_cap.release()
-        self._player_cap = cv2.VideoCapture(ruta)
-        if not self._player_cap.isOpened():
+            self._player_cap = None
+        self._canvas_img_id = None
+        self._player_photo = None
+
+        cap = cv2.VideoCapture(ruta)
+        if not cap.isOpened():
             messagebox.showerror("Error", "No se pudo abrir el video procesado.")
             return
-        self._player_total = int(self._player_cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        self._player_fps = self._player_cap.get(cv2.CAP_PROP_FPS) or 30.0
+
+        self._player_cap   = cap
+        self._player_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        self._player_fps   = max(1.0, cap.get(cv2.CAP_PROP_FPS) or 30.0)
         self._player_frame = 0
-        self._player_mostrar(0)
+        self._player_vel_idx = self.VEL_DEFAULT
+        self._player_seeking = False
+        self._user_dragging_slider = False
+
+        # Leer y mostrar el primer frame
+        ret, frame = cap.read()
+        if ret:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            self._player_frame = 0
+            self._player_dibujar(frame)
+
         self._player_actualizar_tiempo()
+        self._player_actualizar_slider()
+
         # Habilitar controles
-        self.b_play.configure(state="normal", bg=T["accent"], fg="white",
+        self.b_play.configure(state="normal", text="▶", bg=T["accent"], fg="white",
                                activebackground=T["accent"])
         self.b_stop.configure(state="normal", bg=T["danger"], fg="white",
                                activebackground=T["danger"])
+        self.b_vel.configure(state="normal", bg=T["panel_alt"], fg=T["text"],
+                              activebackground=T["panel_alt"],
+                              text=self.VEL_LABELS[self._player_vel_idx])
+        self.slider.configure(state="normal")
 
-    def _player_mostrar(self, frame_idx: int) -> None:
-        if self._player_cap is None or not self._player_cap.isOpened():
+    def _player_dibujar(self, frame) -> None:
+        """Dibuja un frame BGR en el canvas de forma fluida y sin parpadeo."""
+        if Image is None or frame is None:
             return
-        if Image is None:
-            return
-        self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
-        ret, frame = self._player_cap.read()
-        if not ret:
-            return
-        self._player_frame = frame_idx
         c = self.canvas
-        w = max(320, c.winfo_width())
-        h = max(240, c.winfo_height())
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        cw = max(320, c.winfo_width())
+        ch = max(240, c.winfo_height())
+        fh, fw = frame.shape[:2]
+        if fw == 0 or fh == 0:
+            return
+
+        # Escalar manteniendo aspect ratio con OpenCV (mucho más rápido que PIL)
+        escala = min(cw / fw, ch / fh)
+        dw = max(1, int(fw * escala))
+        dh = max(1, int(fh * escala))
+
+        resized = cv2.resize(frame, (dw, dh), interpolation=cv2.INTER_LINEAR)
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
         img = Image.fromarray(rgb)
-        img.thumbnail((w, h), Image.Resampling.BILINEAR)
         self._player_photo = ImageTk.PhotoImage(img)
-        c.delete("all")
-        c.create_image(w // 2, h // 2, image=self._player_photo, anchor="center")
+
+        # Actualizar imagen existente para evitar parpadeos
+        if getattr(self, "_canvas_img_id", None) is not None and self._canvas_img_id in c.find_all():
+            c.itemconfig(self._canvas_img_id, image=self._player_photo)
+            c.coords(self._canvas_img_id, cw // 2, ch // 2)
+        else:
+            c.delete("all")
+            self._canvas_img_id = c.create_image(cw // 2, ch // 2, image=self._player_photo, anchor="center")
+
+    def _player_actualizar_slider(self) -> None:
+        """Mueve el slider sin disparar el callback _player_seek."""
+        if getattr(self, "_user_dragging_slider", False):
+            return
         if self._player_total > 0:
-            self.slider.set((frame_idx / self._player_total) * 100)
+            self._player_seeking = True
+            pct = (self._player_frame / self._player_total) * 100.0
+            self.slider.set(min(100.0, max(0.0, pct)))
+            self._player_seeking = False
 
     def _player_play_pause(self) -> None:
         if self._player_cap is None:
@@ -742,33 +1015,92 @@ class AplicacionDesk(tk.Tk):
         if self._player_playing:
             self._player_playing = False
             self.b_play.configure(text="▶")
+            if self._player_after is not None:
+                self.after_cancel(self._player_after)
+                self._player_after = None
         else:
             self._player_playing = True
             self.b_play.configure(text="❚❚")
             self._player_tick()
 
     def _player_tick(self) -> None:
+        """Avanza un frame y se agenda con compensación de tiempo real."""
         if not self._player_playing or self._player_cap is None:
             return
-        self._player_frame += 1
-        if self._player_frame >= self._player_total:
-            self._player_playing = False
-            self.b_play.configure(text="▶")
-            self._player_frame = 0
+
+        t_start = time.perf_counter()
+        vel = self.VELOCIDADES[self._player_vel_idx]
+        target_fps = max(1.0, self._player_fps * vel)
+        nominal_delay_ms = int(1000.0 / target_fps)
+
+        # Para velocidades altas, saltar frames
+        skip = int(vel) - 1 if vel >= 2.0 else 0
+        if skip > 0:
+            nueva = self._player_frame + skip
+            if self._player_total > 0 and nueva >= self._player_total:
+                self._player_fin()
+                return
+            self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, nueva)
+            self._player_frame = nueva
+
+        ret, frame = self._player_cap.read()
+        if not ret:
+            self._player_fin()
             return
-        self._player_mostrar(self._player_frame)
+
+        self._player_frame += 1
+        self._player_dibujar(frame)
+        self._player_actualizar_slider()
         self._player_actualizar_tiempo()
-        delay = max(1, int(1000 / self._player_fps))
-        self._player_after = self.after(delay, self._player_tick)
+
+        if self._player_total > 0 and self._player_frame >= self._player_total:
+            self._player_fin()
+            return
+
+        # Compensar el tiempo empleado para mantener la tasa de fotogramas real
+        t_spent_ms = int((time.perf_counter() - t_start) * 1000)
+        delay_ms = max(5, nominal_delay_ms - t_spent_ms)
+        self._player_after = self.after(delay_ms, self._player_tick)
+
+    def _player_fin(self) -> None:
+        """El video llegó al final: pausa y vuelve al inicio."""
+        self._player_playing = False
+        if self._player_after is not None:
+            self.after_cancel(self._player_after)
+            self._player_after = None
+        self.b_play.configure(text="▶")
+        self._player_frame = 0
+        if self._player_cap is not None:
+            self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ret, frame = self._player_cap.read()
+            if ret:
+                self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                self._player_dibujar(frame)
+        self._player_actualizar_slider()
+        self._player_actualizar_tiempo()
+
+    def _player_vel_ciclar(self) -> None:
+        """Cicla entre las velocidades disponibles."""
+        if self._player_cap is None:
+            return
+        self._player_vel_idx = (self._player_vel_idx + 1) % len(self.VELOCIDADES)
+        self.b_vel.configure(text=self.VEL_LABELS[self._player_vel_idx])
 
     def _player_stop(self) -> None:
+        """Para y vuelve al inicio."""
         self._player_detener()
         self._player_frame = 0
         if self._player_cap is not None:
-            self._player_mostrar(0)
+            self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ret, frame = self._player_cap.read()
+            if ret:
+                self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                self._player_dibujar(frame)
+        self._player_actualizar_slider()
         self._player_actualizar_tiempo()
 
     def _player_detener(self) -> None:
+        """Pausa sin cerrar el cap."""
         self._player_playing = False
         if self._player_after is not None:
             self.after_cancel(self._player_after)
@@ -777,20 +1109,41 @@ class AplicacionDesk(tk.Tk):
             self.b_play.configure(text="▶")
 
     def _player_seek(self, val: str) -> None:
+        """Seek manual desde el slider."""
         if self._player_cap is None or self._player_total == 0:
             return
-        if self._player_playing:
-            return  # no hacer seek mientras reproduce
-        frame = int(float(val) / 100 * self._player_total)
-        self._player_mostrar(frame)
+        if getattr(self, "_player_seeking", False):
+            return
+        try:
+            pct = float(val)
+        except ValueError:
+            return
+
+        frame_idx = max(0, min(int(pct / 100.0 * self._player_total), self._player_total - 1))
+        if self._player_after is not None:
+            self.after_cancel(self._player_after)
+            self._player_after = None
+
+        self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+        ret, frame = self._player_cap.read()
+        if ret:
+            self._player_frame = frame_idx
+            self._player_dibujar(frame)
         self._player_actualizar_tiempo()
 
+        if self._player_playing:
+            vel = self.VELOCIDADES[self._player_vel_idx]
+            self._player_after = self.after(
+                max(8, int(1000.0 / (self._player_fps * vel))),
+                self._player_tick,
+            )
+
     def _player_actualizar_tiempo(self) -> None:
-        if self._player_cap is None or self._player_fps == 0:
+        if self._player_fps == 0:
             self.var_tiempo.set("0:00 / 0:00")
             return
         cur = self._player_frame / self._player_fps
-        tot = self._player_total / self._player_fps if self._player_total else 0
+        tot = (self._player_total / self._player_fps) if self._player_total else 0
         self.var_tiempo.set(f"{self._fmt(cur)} / {self._fmt(tot)}")
 
     @staticmethod
@@ -800,15 +1153,22 @@ class AplicacionDesk(tk.Tk):
         return f"{m}:{s:02d}"
 
     def _player_limpiar(self) -> None:
-        self._player_playing = False
+        self._player_detener()
         if self._player_cap is not None:
             self._player_cap.release()
             self._player_cap = None
+        self._canvas_img_id = None
+        self._player_photo = None
         if hasattr(self, "b_play"):
-            self.b_play.configure(state="disabled", text="▶", bg=T["border"],
-                                   fg=T["text_dim"], activebackground=T["border"])
+            self.b_play.configure(state="disabled", text="▶",
+                                   bg=T["border"], fg=T["text_dim"],
+                                   activebackground=T["border"])
             self.b_stop.configure(state="disabled", bg=T["border"],
                                    fg=T["text_dim"], activebackground=T["border"])
+            self.b_vel.configure(state="disabled", text="x1",
+                                  bg=T["border"], fg=T["text_dim"],
+                                  activebackground=T["border"])
+        self.slider.configure(state="disabled")
         self.slider.set(0)
         self.var_tiempo.set("0:00 / 0:00")
 
