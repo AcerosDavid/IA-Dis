@@ -4,10 +4,11 @@ Modulo de deteccion y tracking de maquinaria minera.
 Optimizaciones implementadas:
   - BoT-SORT con config tuneada para minería (cfg/botsort_mining.yaml)
   - Filtro de objetos estáticos: descarta IDs sin movimiento tras N frames
-  - ONNX Runtime con paralelismo OpenMP para CPU
-  - Exportación automática a ONNX (dynamic=True)
+  - OpenVINO para CPU Intel (2-3x más rápido que ONNX Runtime)
+  - ONNX Runtime con paralelismo OpenMP para CPU (fallback)
+  - Exportación automática a ONNX/OpenVINO (dynamic=True)
   - Resize explícito antes de inferencia
-  - Fallback a PyTorch si ONNX falla
+  - Fallback a PyTorch si OpenVINO/ONNX falla
 """
 from __future__ import annotations
 
@@ -71,6 +72,11 @@ def _onnx_path_for(model_path: str) -> str:
     return os.path.splitext(model_path)[0] + ".onnx"
 
 
+def _openvino_path_for(model_path: str) -> str:
+    """Retorna la ruta base para modelo OpenVINO (sin extensión)."""
+    return os.path.splitext(model_path)[0] + "_openvino"
+
+
 def export_to_onnx(model_path: str, imgsz: int = DEFAULT_IMGSZ) -> str:
     """Exporta .pt → ONNX con dynamic=True (acepta cualquier imgsz)."""
     from ultralytics import YOLO
@@ -97,8 +103,9 @@ class Detector:
 
     Backends (selección automática en load_model):
       - PyTorch + CUDA  si hay GPU disponible
-      - ONNX Runtime    en CPU (más rápido que PyTorch CPU)
-      - PyTorch CPU     fallback
+      - OpenVINO        en CPU Intel (2-3x más rápido que ONNX)
+      - ONNX Runtime    en CPU (fallback, más rápido que PyTorch CPU)
+      - PyTorch CPU     fallback final
 
     Tracker: BoT-SORT con cfg/botsort_mining.yaml
       - track_buffer=150 → 30s de memoria a 5fps (sobrevive oclusiones largas)
@@ -122,7 +129,9 @@ class Detector:
         self.model                = None
         self._device              = "cpu"
         self._use_onnx            = False
+        self._use_openvino        = False
         self._ort_session         = None
+        self._openvino_model      = None
         self._class_names: dict[int, str] = {}
         # Historial por track_id para filtro de estáticos
         self._historial: dict[int, _HistorialTrack] = defaultdict(_HistorialTrack)
@@ -143,15 +152,31 @@ class Detector:
         if cuda:
             self._load_pytorch(device="cuda")
         else:
+            # Intentar OpenVINO primero (CPU Intel)
             try:
-                import onnxruntime  # noqa: F401
-                self._load_onnx()
+                self._load_openvino()
             except ImportError:
-                print("[WARN] onnxruntime no instalado — usando PyTorch CPU")
-                self._load_pytorch(device="cpu")
+                print("[WARN] openvino no instalado — intentando ONNX Runtime")
+                try:
+                    import onnxruntime  # noqa: F401
+                    self._load_onnx()
+                except ImportError:
+                    print("[WARN] onnxruntime no instalado — usando PyTorch CPU")
+                    self._load_pytorch(device="cpu")
+                except Exception as e:
+                    print(f"[WARN] ONNX falló ({e}) — usando PyTorch CPU")
+                    self._load_pytorch(device="cpu")
             except Exception as e:
-                print(f"[WARN] ONNX falló ({e}) — usando PyTorch CPU")
-                self._load_pytorch(device="cpu")
+                print(f"[WARN] OpenVINO falló ({e}) — intentando ONNX Runtime")
+                try:
+                    import onnxruntime  # noqa: F401
+                    self._load_onnx()
+                except ImportError:
+                    print("[WARN] onnxruntime no instalado — usando PyTorch CPU")
+                    self._load_pytorch(device="cpu")
+                except Exception as e2:
+                    print(f"[WARN] ONNX también falló ({e2}) — usando PyTorch CPU")
+                    self._load_pytorch(device="cpu")
 
     def _load_pytorch(self, device: str) -> None:
         from ultralytics import YOLO
@@ -192,6 +217,49 @@ class Detector:
         self._device   = "cpu"
         print(f"[INFO] Modelo ONNX — {os.cpu_count()} hilos CPU")
 
+    def _load_openvino(self) -> None:
+        """Carga modelo OpenVINO para CPU Intel."""
+        from openvino.runtime import Core
+
+        openvino_base = _openvino_path_for(self.model_path)
+        xml_path = openvino_base + ".xml"
+        bin_path = openvino_base + ".bin"
+
+        # Verificar si existe formato de carpeta (Ultralytics) o archivos individuales
+        openvino_dir = Path(openvino_base + "_model")
+        if openvino_dir.exists():
+            # Formato Ultralytics: carpeta con best_2.xml, best_2.bin, metadata.yaml
+            xml_path = str(openvino_dir / (Path(self.model_path).stem + ".xml"))
+            bin_path = str(openvino_dir / (Path(self.model_path).stem + ".bin"))
+
+        if not os.path.exists(xml_path) or not os.path.exists(bin_path):
+            raise FileNotFoundError(
+                f"Modelo OpenVINO no encontrado: {xml_path}\n"
+                f"Exporta primero con: python -m scripts.training.exportar_openvino "
+                f"--model {self.model_path} --output {openvino_base}"
+            )
+
+        core = Core()
+        self._openvino_model = core.read_model(model=xml_path)
+        self._openvino_model = core.compile_model(
+            model=self._openvino_model,
+            device_name="CPU",
+        )
+
+        # Obtener nombres de entrada/salida
+        self._openvino_input_name = self._openvino_model.input().any_name
+        self._openvino_output_name = self._openvino_model.output().any_name
+
+        # Obtener nombres de clases del modelo original
+        from ultralytics import YOLO
+        tmp = YOLO(self.model_path)
+        self._class_names = tmp.names
+        del tmp
+
+        self._use_openvino = True
+        self._device = "cpu"
+        print(f"[INFO] Modelo OpenVINO — CPU Intel optimizado")
+
     # ── Inferencia principal ──────────────────────────────────────────────────
 
     def track_frame(
@@ -210,7 +278,9 @@ class Detector:
                        confianza, numero_fotograma, timestamp, bbox,
                        es_estatico (siempre False — los estáticos se descartan).
         """
-        if self._use_onnx:
+        if self._use_openvino:
+            raw = self._track_openvino(frame, frame_number, timestamp, imgsz)
+        elif self._use_onnx:
             raw = self._track_onnx(frame, frame_number, timestamp, imgsz)
         else:
             raw = self._track_pytorch(frame, frame_number, timestamp, imgsz)
@@ -372,6 +442,114 @@ class Detector:
                     "timestamp":        timestamp,
                     "bbox":             [x1, y1, x2, y2],
                 })
+
+        return detecciones
+
+    def _track_openvino(
+        self,
+        frame: np.ndarray,
+        frame_number: int,
+        timestamp: str,
+        imgsz: int,
+    ) -> list[dict]:
+        """
+        Inferencia OpenVINO + NMS + BoT-SORT.
+
+        Similar a ONNX pero usando OpenVINO Runtime para CPU Intel.
+        """
+        import torch
+        from ultralytics.engine.results import Results
+        from ultralytics.utils.nms import non_max_suppression
+
+        if self._openvino_model is None:
+            raise RuntimeError("Modelo OpenVINO no inicializado.")
+
+        h_orig, w_orig = frame.shape[:2]
+        canvas, ratio, pad_x, pad_y = self._letterbox(frame, imgsz)
+
+        img = canvas[:, :, ::-1].transpose(2, 0, 1).astype(np.float32) / 255.0
+        img = np.ascontiguousarray(img)[None]
+
+        # Inferencia OpenVINO
+        pred = self._openvino_model([img])[self._openvino_output_name]
+        pred = pred[0] if pred.ndim == 3 else pred
+
+        # Mismo procesamiento que ONNX
+        t = torch.from_numpy(np.asarray(pred)).clone()
+        if t.ndim != 2:
+            return []
+
+        nc = len(self._class_names) or 1
+        if t.shape[1] > t.shape[0] and t.shape[0] <= 4 + nc:
+            t = t.T
+            end2end = False
+        else:
+            end2end = t.shape[1] == 6
+
+        if t.numel() == 0:
+            return []
+
+        if end2end:
+            batch = t.unsqueeze(0)
+        else:
+            batch = t.T.unsqueeze(0)
+
+        det = non_max_suppression(
+            batch,
+            conf_thres=self.confidence_threshold,
+            iou_thres=0.7,
+            agnostic=True,
+            max_det=20,
+            end2end=end2end,
+        )[0]
+
+        if det is None or len(det) == 0:
+            return []
+
+        # Volver a coordenadas del frame original
+        boxes = det[:, :4].clone()
+        boxes[:, [0, 2]] = (boxes[:, [0, 2]] - pad_x) / ratio
+        boxes[:, [1, 3]] = (boxes[:, [1, 3]] - pad_y) / ratio
+        boxes[:, [0, 2]] = boxes[:, [0, 2]].clamp(0, w_orig)
+        boxes[:, [1, 3]] = boxes[:, [1, 3]].clamp(0, h_orig)
+
+        confs = det[:, 4]
+        clss = det[:, 5].long()
+
+        keep = (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
+        boxes, confs, clss = boxes[keep], confs[keep], clss[keep]
+        if len(boxes) == 0:
+            return []
+
+        data = torch.cat([boxes, confs[:, None], clss[:, None].float()], dim=1)
+        result = Results(orig_img=frame, path="", names=self._class_names, boxes=data)
+
+        try:
+            if self._tracker is None:
+                self._tracker = self._init_tracker()
+            tracked = self._tracker.update(result.boxes, img=frame)
+        except Exception as e:
+            print(f"[WARN] Tracker OpenVINO falló ({e}) — usando PyTorch desde ahora")
+            self._use_openvino = False
+            return self._track_pytorch(frame, frame_number, timestamp, imgsz)
+
+        detecciones: list[dict] = []
+        for row in tracked:
+            x1, y1, x2, y2, track_id, conf, cls_id = row[:7]
+            clase_nombre = self._class_names.get(int(cls_id), "")
+            if clase_nombre not in CLASE_MAP:
+                continue
+            tipo = CLASE_MAP[clase_nombre]
+            detecciones.append({
+                "maquina_id": f"{tipo}_{int(track_id)}",
+                "track_id": int(track_id),
+                "tipo_maquina": tipo,
+                "clase_id": clase_nombre,
+                "confianza": float(conf),
+                "numero_fotograma": frame_number,
+                "timestamp": timestamp,
+                "bbox": [float(x1), float(y1), float(x2), float(y2)],
+            })
 
         return detecciones
 

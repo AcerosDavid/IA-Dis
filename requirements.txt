@@ -7,6 +7,9 @@ onnxruntime>=1.17.0
 onnx>=1.15.0
 onnxsim>=0.4.33
 
+# Inferencia optimizada en CPU Intel (OpenVINO)
+openvino>=2024.0.0
+
 # Base de datos local (SQLite)
 sqlalchemy>=2.0.0
 

@@ -5,6 +5,9 @@ data/
 # ── Modelos y pesos grandes ─────────────────────────────────────────────────
 models/*.pt
 models/*.onnx
+models/*.xml
+models/*.bin
+models/*.mapping
 !models/.gitkeep
 weights/
 runs/
