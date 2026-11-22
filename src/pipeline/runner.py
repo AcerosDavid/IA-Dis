@@ -315,6 +315,23 @@ class Procesador(threading.Thread):
         t_fps      = time.perf_counter()
         frames_fps = 0
 
+        # ── Hilo writer: escribe frames a disco sin bloquear la inferencia ───
+        _cola_writer: queue.Queue = queue.Queue(maxsize=16)
+        _writer_listo = threading.Event()
+
+        def _writer_loop() -> None:
+            _writer_listo.set()
+            while True:
+                item = _cola_writer.get()
+                if item is None:
+                    break
+                writer.write(item)
+
+        if writer is not None:
+            _t_writer = threading.Thread(target=_writer_loop, daemon=True, name="writer")
+            _t_writer.start()
+            _writer_listo.wait()
+
         while not self._detener.is_set():
             if self._pausado.is_set():
                 time.sleep(0.05)
@@ -376,7 +393,7 @@ class Procesador(threading.Thread):
                     frames_fps = 0
                     t_fps = time.perf_counter()
 
-            # ── Anotar (una sola vez, in-place) ────────────────────────────────
+            # ── Anotar (una sola vez, in-place) ─────────────────────────────
             dibujar_zonas(frame, gestor_geo)
             dibujar_tracking(frame, ultimas_dets, numeros, estados)
             if numeros:
@@ -390,14 +407,11 @@ class Procesador(threading.Thread):
             dibujar_hud(frame, hud, pausado=self.estado.pausado)
 
             # ── Exportar fotograma anotado a disco ────────────────────────────
+            # Se pone en la cola del writer (hilo separado) para no bloquear
+            # la inferencia del siguiente frame.
             if writer is not None:
-                frame_out = frame
-                if tam_salida != (0, 0) and (
-                    frame.shape[1] != tam_salida[0]
-                    or frame.shape[0] != tam_salida[1]
-                ):
-                    frame_out = cv2.resize(frame, tam_salida)
-                writer.write(frame_out)
+                frame_out = frame if tam_salida == (0, 0) else cv2.resize(frame, tam_salida)
+                _cola_writer.put(frame_out.copy())
 
             # ── Vista previa en la UI ─────────────────────────────────────────
             # En modo background (display_width=0) NO se publica ningún frame:
@@ -436,6 +450,11 @@ class Procesador(threading.Thread):
                 self.estado.eventos += 1
         except Exception as e:
             print(f"[PROCESADOR] No se pudo cerrar presencia: {e}")
+
+        # Esperar a que el hilo writer termine de escribir todos los frames
+        if writer is not None:
+            _cola_writer.put(None)
+            _t_writer.join(timeout=30)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 

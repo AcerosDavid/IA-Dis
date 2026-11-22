@@ -22,6 +22,13 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.database.models import Base, Ciclo, Evento, VideoJob, ZonaDB
+from src.database.models_topology import (
+    NodoCamara,
+    TopologiaArista,
+    TopologiaMapa,
+    TopologiaNodo,
+    TransitoCicloFlota,
+)
 
 
 def _ensure_sqlite_dir(db_url: str) -> None:

@@ -282,7 +282,9 @@ class GestorJobs:
                 activos = proc.estado.activos
                 eventos = proc.estado.eventos
                 ciclos = proc.estado.ciclos
-                if proc.terminado and error:
+                if proc.estado.cancelado:
+                    estado_runtime = "cancelado"
+                elif proc.terminado and error:
                     estado_runtime = "error"
                 elif proc.terminado:
                     estado_runtime = "completado"
@@ -456,6 +458,17 @@ class GestorJobs:
 
         est = proc.estado
         elapsed = time.perf_counter() - t_inicio
+
+        if est.cancelado:
+            print(f"[GESTOR JOBS] Job {job_id} cancelado por el usuario.")
+            with get_session() as session:
+                RepositorioJobs(session).actualizar(job_id, {
+                    "estado": "cancelado",
+                    "progreso": est.progreso,
+                    "frame_actual": est.frame_actual,
+                    "finalizado_en": _iso_ahora(),
+                })
+            return
 
         if est.error:
             with get_session() as session:

@@ -1,4 +1,4 @@
-# BoT-SORT config para miner�a
+# BoT-SORT config para minería - optimizado para CPU sin GPU
 tracker_type: botsort
 track_high_thresh: 0.45
 track_low_thresh: 0.20
@@ -6,7 +6,9 @@ new_track_thresh: 0.55
 track_buffer: 150
 match_thresh: 0.70
 fuse_score: true
-gmc_method: sparseOptFlow
+# gmc_method: sparseOptFlow calculaba flujo óptico en cada frame → muy lento en CPU.
+# "none" desactiva el GMC y recupera ~120ms por frame de inferencia.
+gmc_method: none
 proximity_thresh: 0.30
 appearance_thresh: 0.65
 with_reid: false
