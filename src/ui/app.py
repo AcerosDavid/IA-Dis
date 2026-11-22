@@ -741,41 +741,128 @@ class AplicacionDesk(tk.Tk):
             return
         jobs = self._gestor.listar_jobs()
 
+        # Aplicar filtros
+        filtro_nombre = self.var_filtro_nombre.get().lower()
+        filtro_fecha = self.var_filtro_fecha.get()
+
+        if filtro_nombre or filtro_fecha != "Todos":
+            jobs_filtrados = []
+            for job in jobs:
+                # Filtro por nombre
+                if filtro_nombre and filtro_nombre not in job["nombre"].lower():
+                    continue
+                # Filtro por fecha (simplificado)
+                if filtro_fecha == "Hoy":
+                    from datetime import datetime, date
+                    job_date = datetime.fromtimestamp(job.get("fecha", 0)).date()
+                    if job_date != date.today():
+                        continue
+                jobs_filtrados.append(job)
+            jobs = jobs_filtrados
+
         # IDs actuales en DB
         ids_db = {j["id"] for j in jobs}
         # IDs actualmente en pantalla
-        ids_ui = set(self._hist_items.keys())
+        ids_ui = set(self._hist_items_youtube.keys())
 
         # Eliminar los que ya no están en DB
         for jid in ids_ui - ids_db:
-            if jid in self._hist_items:
-                self._hist_items[jid].destroy()
-                del self._hist_items[jid]
+            if jid in self._hist_items_youtube:
+                self._hist_items_youtube[jid].destroy()
+                del self._hist_items_youtube[jid]
 
         # Agregar o actualizar cada job, manteniendo orden
         for job in jobs:
             jid = job["id"]
-            if jid not in self._hist_items:
-                self._hist_items[jid] = self._crear_item_historial(job)
+            if jid not in self._hist_items_youtube:
+                self._hist_items_youtube[jid] = self._crear_item_historial_youtube(job)
             else:
-                self._actualizar_item_historial(job)
-            self._hist_items[jid].pack(fill="x", pady=2)
+                self._actualizar_item_historial_youtube(job)
+            self._hist_items_youtube[jid].pack(fill="x", pady=4)
 
         # Si no hay nada, mostrar mensaje vacío
         if not jobs:
-            if not hasattr(self, "_hist_vacio") or not self._hist_vacio.winfo_exists():
-                self._hist_vacio = lbl(
-                    self.hist_frame, text="Aún no hay análisis",
+            if not hasattr(self, "_hist_vacio_yt") or not self._hist_vacio_yt.winfo_exists():
+                self._hist_vacio_yt = lbl(
+                    self.hist_scroll_frame, text="No hay análisis coincidentes",
                     font=("Segoe UI", 8), fg=T["text_dim"], bg=T["panel"])
-                self._hist_vacio.pack(pady=8)
+                self._hist_vacio_yt.pack(pady=12)
         else:
-            if hasattr(self, "_hist_vacio"):
+            if hasattr(self, "_hist_vacio_yt"):
                 try:
-                    self._hist_vacio.destroy()
+                    self._hist_vacio_yt.destroy()
                 except Exception:
                     pass
 
         self._actualizar_seleccion_historial()
+
+    def _crear_item_historial_youtube(self, job: dict) -> tk.Frame:
+        """Crea un item estilo YouTube (miniatura + título + fecha)."""
+        estado_txt, estado_color, estado_sym = ESTADO_INFO.get(
+            job["estado"], ("?", T["text_dim"], "?"))
+        completado = job["estado"] == "completado" and job["video_disponible"]
+        es_seleccionado = job["id"] == self._job_seleccionado
+
+        item = tk.Frame(self.hist_scroll_frame, bg=T["panel"],
+                        highlightthickness=2 if es_seleccionado else 1,
+                        highlightbackground=T["accent"] if es_seleccionado else T["border"],
+                        cursor="hand2")
+        item.pack(fill="x", pady=4)
+
+        # Layout horizontal: miniatura (izq) + info (der)
+        item.columnconfigure(1, weight=1)
+
+        # Miniatura (placeholder - rectángulo gris)
+        thumb = tk.Frame(item, bg=T["panel_alt"], width=100, height=56)
+        thumb.grid(row=0, column=0, padx=8, pady=6)
+        thumb.pack_propagate(False)
+
+        # Estado en miniatura
+        lbl(thumb, text=estado_sym, font=("Segoe UI", 12, "bold"),
+            fg=estado_color, bg=T["panel_alt"]).place(relx=0.5, rely=0.5, anchor="center")
+
+        # Información del video
+        info = tk.Frame(item, bg=T["panel"])
+        info.grid(row=0, column=1, sticky="nsew", padx=(0, 8), pady=6)
+
+        # Título
+        nombre = job["nombre"]
+        if len(nombre) > 28:
+            nombre = nombre[:26] + "…"
+        lbl(info, text=nombre, font=("Segoe UI", 9, "bold"),
+            fg=T["text"], bg=T["panel"]).pack(anchor="w")
+
+        # Fecha
+        from datetime import datetime
+        fecha = datetime.fromtimestamp(job.get("fecha", 0)).strftime("%d/%m/%Y %H:%M")
+        lbl(info, text=fecha, font=("Segoe UI", 7),
+            fg=T["text_dim"], bg=T["panel"]).pack(anchor="w", pady=(2, 0))
+
+        # Estado y duración
+        estado_row = tk.Frame(info, bg=T["panel"])
+        estado_row.pack(anchor="w", pady=(2, 0))
+        lbl(estado_row, text=estado_txt, font=("Segoe UI", 7, "bold"),
+            fg=estado_color, bg=T["panel"]).pack(side="left")
+        if job.get("duracion_segundos"):
+            duracion = f"{job['duracion_segundos']:.0f}s"
+            lbl(estado_row, text=f" • {duracion}", font=("Segoe UI", 7),
+                fg=T["text_dim"], bg=T["panel"]).pack(side="left")
+
+        # Click handler
+        jid = job["id"]
+        for w in self._todos_hijos(item):
+            w.bind("<Button-1>", lambda e, j=jid: self._ver_historial(j))
+
+        return item
+
+    def _actualizar_item_historial_youtube(self, job: dict) -> None:
+        """Actualiza un item existente de historial estilo YouTube."""
+        # Para simplificar, recreamos el item
+        item = self._hist_items_youtube.get(job["id"])
+        if item:
+            item.destroy()
+            self._hist_items_youtube[job["id"]] = self._crear_item_historial_youtube(job)
+            self._hist_items_youtube[job["id"]].pack(fill="x", pady=4)
 
     def _actualizar_seleccion_historial(self) -> None:
         """Actualiza el borde visual de las tarjetas según el job seleccionado."""
