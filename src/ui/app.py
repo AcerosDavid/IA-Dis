@@ -231,9 +231,9 @@ class AplicacionDesk(tk.Tk):
         cuerpo.columnconfigure(2, weight=0, minsize=320)  # Info - sidebar derecha
         cuerpo.rowconfigure(0, weight=1)
 
-        self._panel_historial_sidebar(cuerpo)  # Nuevo panel izquierdo estilo YouTube
+        self._panel_historial_sidebar(cuerpo)  # Panel izquierdo estilo YouTube
         self._panel_video(cuerpo)                # Panel central
-        self._panel_info_sidebar(cuerpo)         # Nuevo panel derecho estilo YouTube
+        self._panel_info_sidebar(cuerpo)         # Panel derecho estilo YouTube
 
     # ── Panel de historial lateral izquierdo (estilo YouTube) ───────────────────
 
@@ -719,23 +719,6 @@ class AplicacionDesk(tk.Tk):
                            activebackground=T["panel"], activeforeground=T["text"],
                            bd=0, highlightthickness=0, anchor="w").pack(fill="x", pady=1)
 
-    def _panel_historial(self, parent) -> None:
-        f = tk.Frame(parent, bg=T["panel"])
-        f.pack(fill="x", padx=10, pady=(0, 8))
-
-        # Header con botón de actualizar
-        hdr = tk.Frame(f, bg=T["panel"])
-        hdr.pack(fill="x")
-        lbl(hdr, text="Historial", font=("Segoe UI", 9, "bold"),
-            fg=T["text"]).pack(side="left")
-        tk.Frame(hdr, bg=T["border"], height=1).pack(side="bottom", fill="x")
-
-        # Contenedor scrollable de tarjetas
-        self.hist_frame = tk.Frame(f, bg=T["panel"])
-        self.hist_frame.pack(fill="x", pady=(6, 0))
-        self._hist_items: dict[int, tk.Frame] = {}
-        self._hist_jobs_cache: list[dict] = []
-
     def _refrescar_historial(self) -> None:
         if self._gestor is None:
             return
@@ -866,7 +849,7 @@ class AplicacionDesk(tk.Tk):
 
     def _actualizar_seleccion_historial(self) -> None:
         """Actualiza el borde visual de las tarjetas según el job seleccionado."""
-        for jid, item in self._hist_items.items():
+        for jid, item in self._hist_items_youtube.items():
             if not item.winfo_exists():
                 continue
             if jid == self._job_seleccionado:
