@@ -225,14 +225,179 @@ class AplicacionDesk(tk.Tk):
     def _cuerpo(self) -> None:
         cuerpo = tk.Frame(self, bg=T["bg"])
         cuerpo.grid(row=1, column=0, sticky="nsew", padx=10, pady=10)
-        cuerpo.columnconfigure(0, weight=2)  # Video más pequeño (weight 2 en lugar de 3)
-        cuerpo.columnconfigure(1, weight=0, minsize=350)  # Panel lateral más ancho
+        # Layout estilo YouTube: Historial (izq) | Video (centro) | Info (der)
+        cuerpo.columnconfigure(0, weight=0, minsize=280)  # Historial - sidebar izquierda
+        cuerpo.columnconfigure(1, weight=1)                 # Video - área principal
+        cuerpo.columnconfigure(2, weight=0, minsize=320)  # Info - sidebar derecha
         cuerpo.rowconfigure(0, weight=1)
 
-        self._panel_video(cuerpo)
-        self._panel_lateral(cuerpo)
+        self._panel_historial_sidebar(cuerpo)  # Nuevo panel izquierdo estilo YouTube
+        self._panel_video(cuerpo)                # Panel central
+        self._panel_info_sidebar(cuerpo)         # Nuevo panel derecho estilo YouTube
 
-    # ── Panel de video (izquierda) ─────────────────────────────────────────────
+    # ── Panel de historial lateral izquierdo (estilo YouTube) ───────────────────
+
+    def _panel_historial_sidebar(self, parent) -> None:
+        """Panel izquierdo estilo YouTube con historial de análisis."""
+        cont = tk.Frame(parent, bg=T["panel"], highlightthickness=1,
+                       highlightbackground=T["border"])
+        cont.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        cont.pack_propagate(False)
+
+        # Header con título y filtros
+        hdr = tk.Frame(cont, bg=T["panel"], height=50)
+        hdr.pack(fill="x")
+        hdr.pack_propagate(False)
+
+        lbl(hdr, text="📚 Historial", font=("Segoe UI", 10, "bold"),
+            fg=T["text"], bg=T["panel"]).pack(side="left", padx=10, pady=12)
+
+        # Filtros
+        filter_frame = tk.Frame(hdr, bg=T["panel"])
+        filter_frame.pack(side="right", padx=10, pady=8)
+
+        # Filtro por nombre
+        tk.Label(filter_frame, text="🔍", font=("Segoe UI", 9),
+                fg=T["text_dim"], bg=T["panel"]).pack(side="left")
+        self.var_filtro_nombre = tk.StringVar()
+        self.ent_filtro_nombre = tk.Entry(filter_frame, textvariable=self.var_filtro_nombre,
+                                          font=("Segoe UI", 8), width=12, bg=T["panel_alt"],
+                                          fg=T["text"], bd=1, relief="solid")
+        self.ent_filtro_nombre.pack(side="left", padx=4)
+        self.ent_filtro_nombre.bind("<KeyRelease>", self._filtrar_historial)
+
+        # Filtro por fecha
+        tk.Label(filter_frame, text="📅", font=("Segoe UI", 9),
+                fg=T["text_dim"], bg=T["panel"]).pack(side="left", padx=(8, 0))
+        self.var_filtro_fecha = tk.StringVar()
+        self.combo_filtro_fecha = ttk.Combobox(filter_frame, textvariable=self.var_filtro_fecha,
+                                                values=["Todos", "Hoy", "Ayer", "Últimos 7 días"],
+                                                state="readonly", width=10, font=("Segoe UI", 8))
+        self.combo_filtro_fecha.pack(side="left", padx=4)
+        self.combo_filtro_fecha.bind("<<ComboboxSelected>>", self._filtrar_historial)
+
+        tk.Frame(cont, bg=T["border"], height=1).pack(fill="x")
+
+        # Contenedor scrollable de videos
+        canvas_s = tk.Canvas(cont, bg=T["panel"], highlightthickness=0)
+        sb = tk.Scrollbar(cont, orient="vertical", command=canvas_s.yview,
+                         bg=T["panel"], troughcolor=T["panel_alt"])
+        canvas_s.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        canvas_s.pack(side="left", fill="both", expand=True)
+
+        self.hist_scroll_frame = tk.Frame(canvas_s, bg=T["panel"])
+        canvas_s.create_window((0, 0), window=self.hist_scroll_frame, anchor="nw")
+        self.hist_scroll_frame.bind("<Configure>",
+                    lambda e: canvas_s.configure(scrollregion=canvas_s.bbox("all")))
+        canvas_s.bind("<Configure>",
+                    lambda e: canvas_s.itemconfigure("all", width=e.width))
+
+        def _on_mousewheel(e):
+            canvas_s.yview_scroll(int(-1 * (e.delta / 120)), "units")
+        cont.bind("<Enter>", lambda e: canvas_s.bind_all("<MouseWheel>", _on_mousewheel))
+        cont.bind("<Leave>", lambda e: canvas_s.unbind_all("<MouseWheel>"))
+
+        self._hist_items_youtube: dict[int, tk.Frame] = {}
+
+    def _panel_info_sidebar(self, parent) -> None:
+        """Panel derecho estilo YouTube con información y reportes."""
+        cont = tk.Frame(parent, bg=T["panel"], highlightthickness=1,
+                       highlightbackground=T["border"])
+        cont.grid(row=0, column=2, sticky="nsew", padx=(10, 0))
+        cont.pack_propagate(False)
+
+        # Header
+        hdr = tk.Frame(cont, bg=T["panel"], height=50)
+        hdr.pack(fill="x")
+        hdr.pack_propagate(False)
+
+        lbl(hdr, text="📊 Información", font=("Segoe UI", 10, "bold"),
+            fg=T["text"], bg=T["panel"]).pack(side="left", padx=10, pady=12)
+
+        tk.Frame(cont, bg=T["border"], height=1).pack(fill="x")
+
+        # Contenedor scrollable
+        canvas_s = tk.Canvas(cont, bg=T["panel"], highlightthickness=0)
+        sb = tk.Scrollbar(cont, orient="vertical", command=canvas_s.yview,
+                         bg=T["panel"], troughcolor=T["panel_alt"])
+        canvas_s.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        canvas_s.pack(side="left", fill="both", expand=True)
+
+        self.info_scroll_frame = tk.Frame(canvas_s, bg=T["panel"])
+        canvas_s.create_window((0, 0), window=self.info_scroll_frame, anchor="nw")
+        self.info_scroll_frame.bind("<Configure>",
+                    lambda e: canvas_s.configure(scrollregion=canvas_s.bbox("all")))
+        canvas_s.bind("<Configure>",
+                    lambda e: canvas_s.itemconfigure("all", width=e.width))
+
+        def _on_mousewheel(e):
+            canvas_s.yview_scroll(int(-1 * (e.delta / 120)), "units")
+        cont.bind("<Enter>", lambda e: canvas_s.bind_all("<MouseWheel>", _on_mousewheel))
+        cont.bind("<Leave>", lambda e: canvas_s.unbind_all("<MouseWheel>"))
+
+        # Secciones de información
+        self._panel_info_detalle(self.info_scroll_frame)
+        self._panel_info_reportes(self.info_scroll_frame)
+        self._panel_topo(self.info_scroll_frame)
+
+    def _panel_info_detalle(self, parent) -> None:
+        """Detalle del análisis seleccionado."""
+        seccion(parent, "Detalle del Análisis")
+
+        f = tk.Frame(parent, bg=T["panel"])
+        f.pack(fill="x", padx=10, pady=8)
+
+        self.var_sel_nombre = tk.StringVar(value="Ninguno seleccionado")
+        self.var_sel_fecha = tk.StringVar(value="—")
+        self.var_sel_estado = tk.StringVar(value="—")
+        self.var_sel_duracion = tk.StringVar(value="—")
+
+        for lbl_text, var in [
+            ("Nombre:", self.var_sel_nombre),
+            ("Fecha:", self.var_sel_fecha),
+            ("Estado:", self.var_sel_estado),
+            ("Duración:", self.var_sel_duracion),
+        ]:
+            rf = tk.Frame(f, bg=T["panel"])
+            rf.pack(fill="x", pady=2)
+            lbl(rf, text=lbl_text, font=("Segoe UI", 8),
+                fg=T["text_dim"], bg=T["panel"]).pack(side="left")
+            lbl(rf, textvariable=var, font=("Segoe UI", 8, "bold"),
+                fg=T["text"], bg=T["panel"]).pack(side="right")
+
+    def _panel_info_reportes(self, parent) -> None:
+        """Sección de reportes disponibles."""
+        seccion(parent, "Reportes Disponibles")
+
+        f = tk.Frame(parent, bg=T["panel"])
+        f.pack(fill="x", padx=10, pady=8)
+
+        self.lista_reportes = tk.Frame(f, bg=T["panel"])
+        self.lista_reportes.pack(fill="x", pady=(2, 0))
+        self._reporte_items: dict[str, tk.Frame] = {}
+
+        self.b_generar_reporte = btn(f, "📄 Generar Reporte", self._generar_reporte, "success")
+        self.b_generar_reporte.pack(fill="x", pady=(6, 0))
+        self.b_generar_reporte.configure(state="disabled", bg=T["border"],
+                                         fg=T["text_dim"], activebackground=T["border"])
+
+    def _generar_reporte(self) -> None:
+        """Genera reporte del análisis seleccionado."""
+        if self._job_seleccionado is None or self._gestor is None:
+            return
+        try:
+            # Aquí iría la lógica para generar reporte
+            messagebox.showinfo("Reporte", "Funcionalidad de generación de reporte en desarrollo.")
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudo generar el reporte: {e}")
+
+    def _filtrar_historial(self, event=None) -> None:
+        """Filtra el historial por nombre y fecha."""
+        self._refrescar_historial()
+
+    # ── Panel de video (centro) ─────────────────────────────────────────────
 
     def _panel_video(self, parent) -> None:
         cont = tk.Frame(parent, bg=T["panel"], highlightthickness=1,
