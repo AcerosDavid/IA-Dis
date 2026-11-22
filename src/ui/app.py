@@ -204,6 +204,12 @@ class AplicacionDesk(tk.Tk):
         lbl(inner, textvariable=self.var_fuente, font=("Segoe UI", 9),
             fg=T["text_dim"]).pack(side="left", padx=16)
 
+        # Indicador de análisis topológico
+        self.var_topo_activo = tk.StringVar(value="")
+        self.lbl_topo_indicador = lbl(inner, textvariable=self.var_topo_activo,
+                                       font=("Segoe UI", 8, "bold"), fg=T["accent"])
+        self.lbl_topo_indicador.pack(side="left", padx=8)
+
         self.b_topo = btn(inner, "🗺 Control Topológico", self._abrir_mapa_topologico, "accent")
         self.b_topo.pack(side="right", padx=6)
 
@@ -374,6 +380,7 @@ class AplicacionDesk(tk.Tk):
         panel.bind("<Leave>", lambda e: canvas_s.unbind_all("<MouseWheel>"))
 
         self._panel_metricas(inner)
+        self._panel_topo(inner)
         self._panel_config(inner)
         self._panel_historial(inner)
 
@@ -420,6 +427,91 @@ class AplicacionDesk(tk.Tk):
             setattr(self, var_name, var)
             lbl(card, textvariable=var, font=("Segoe UI", 16, "bold"),
                 fg=color, bg=T["panel_alt"]).pack(anchor="w", padx=6, pady=(0, 4))
+
+    def _panel_topo(self, parent) -> None:
+        """Panel para mostrar estado del análisis topológico."""
+        seccion(parent, "Análisis Topológico")
+
+        f = tk.Frame(parent, bg=T["panel"])
+        f.pack(fill="x", padx=10, pady=8)
+
+        # Estado del análisis
+        self.var_topo_estado = tk.StringVar(value="⏸ Inactivo")
+        lbl(f, textvariable=self.var_topo_estado, font=("Segoe UI", 9, "bold"),
+            fg=T["text_dim"], bg=T["panel"]).pack(anchor="w", pady=2)
+
+        # Barra de progreso topológico
+        self.bar_topo = tk.Canvas(f, height=6, bg=T["track"], highlightthickness=0)
+        self.bar_topo.pack(fill="x", pady=(4, 6))
+
+        # Lista de videos en análisis
+        self.lista_topo = tk.Frame(f, bg=T["panel"])
+        self.lista_topo.pack(fill="x", pady=(2, 0))
+        self._topo_items: dict[str, tk.Frame] = {}
+
+        # Botón para ver resultados
+        self.b_ver_resultados_topo = btn(f, "📁 Ver Resultados", self._ver_resultados_topo, "accent")
+        self.b_ver_resultados_topo.pack(fill="x", pady=(6, 0))
+        self.b_ver_resultados_topo.configure(state="disabled", bg=T["border"],
+                                              fg=T["text_dim"], activebackground=T["border"])
+
+    def actualizar_estado_topo(self, activo: bool, videos: list = None) -> None:
+        """Actualiza el indicador visual del análisis topológico."""
+        if activo:
+            self.var_topo_activo.set("🔄 Análisis Topológico Activo")
+            self.var_topo_estado.set("▶ Analizando videos...")
+            self.lbl_topo_indicador.configure(fg=T["success"])
+            self.b_ver_resultados_topo.configure(state="disabled")
+        else:
+            self.var_topo_activo.set("")
+            self.var_topo_estado.set("✓ Completado")
+            self.lbl_topo_indicador.configure(fg=T["text_dim"])
+            self.b_ver_resultados_topo.configure(state="normal", bg=T["accent"], fg="white",
+                                                  activebackground=T["accent"])
+
+        # Actualizar lista de videos
+        if videos:
+            for video in videos:
+                vid_id = video.get("id", "")
+                if vid_id and vid_id not in self._topo_items:
+                    item = self._crear_item_topo(video)
+                    self._topo_items[vid_id] = item
+                    item.pack(fill="x", pady=1)
+
+    def _crear_item_topo(self, video: dict) -> tk.Frame:
+        """Crea un item visual para un video en análisis topológico."""
+        item = tk.Frame(self.lista_topo, bg=T["panel_alt"], highlightthickness=1,
+                       highlightbackground=T["border"])
+        nombre = video.get("nombre", "Desconocido")
+        estado = video.get("estado", "pendiente")
+
+        if len(nombre) > 25:
+            nombre = nombre[:23] + "…"
+
+        estado_txt, estado_color, estado_sym = ESTADO_INFO.get(estado, ("?", T["text_dim"], "?"))
+
+        lbl(item, text=f"{estado_sym} {nombre}", font=("Segoe UI", 8),
+            fg=estado_color, bg=T["panel_alt"]).pack(anchor="w", padx=6, pady=2)
+
+        return item
+
+    def _ver_resultados_topo(self) -> None:
+        """Abre el explorador de archivos en la carpeta de resultados."""
+        import os
+        import subprocess
+        import platform
+
+        resultados_dir = Path("data/output")
+        if not resultados_dir.exists():
+            messagebox.showinfo("Sin resultados", "Aún no hay videos procesados.")
+            return
+
+        if platform.system() == "Windows":
+            os.startfile(str(resultados_dir))
+        elif platform.system() == "Darwin":  # macOS
+            subprocess.run(["open", str(resultados_dir)])
+        else:  # Linux
+            subprocess.run(["xdg-open", str(resultados_dir)])
 
     def _panel_config(self, parent) -> None:
         seccion(parent, "Configuración")

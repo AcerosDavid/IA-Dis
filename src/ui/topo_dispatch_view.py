@@ -844,6 +844,11 @@ class TopologicalDispatchView(tk.Toplevel):
 
             gestor = self.master._gestor
             videos_procesados = 0
+            videos_creados = []
+
+            # Activar indicador visual en vista principal
+            if hasattr(self.master, "actualizar_estado_topo"):
+                self.master.actualizar_estado_topo(True, videos)
 
             for video in videos:
                 try:
@@ -856,6 +861,11 @@ class TopologicalDispatchView(tk.Toplevel):
                         track_imgsz=320,
                     )
                     videos_procesados += 1
+                    videos_creados.append({
+                        "id": info["job_id"],
+                        "nombre": info["nombre"],
+                        "estado": "procesando"
+                    })
                 except Exception as e:
                     print(f"[BATCH] Error procesando {video['nombre']}: {e}")
 
@@ -864,6 +874,10 @@ class TopologicalDispatchView(tk.Toplevel):
                 "success",
                 duracion_ms=5000
             )
+
+            # Actualizar la lista de videos en la vista principal
+            if hasattr(self.master, "actualizar_estado_topo"):
+                self.master.actualizar_estado_topo(True, videos_creados)
 
     def _iniciar_polling_eventos(self) -> None:
         if self._analisis_activo:
