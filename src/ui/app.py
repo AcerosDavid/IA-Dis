@@ -162,6 +162,8 @@ class AplicacionDesk(tk.Tk):
     def _init_gestor(self) -> None:
         try:
             self._gestor = GestorJobs(self.config_app)
+            # Inicializar historial YouTube
+            self._hist_items_youtube = {}
             self._refrescar_historial()
             self._iniciar_poll()
         except Exception as e:
