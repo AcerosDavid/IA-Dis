@@ -268,8 +268,8 @@ class AplicacionDesk(tk.Tk):
 
     def _panel_historial_sidebar(self, parent) -> None:
         """Panel izquierdo estilo YouTube con historial de análisis."""
-        cont = tk.Frame(parent, bg=T["panel"], highlightthickness=1,
-                       highlightbackground=T["border"])
+        cont = tk.Frame(parent, bg=T["panel"], highlightthickness=2,
+                       highlightbackground=T["accent"])
         cont.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         cont.pack_propagate(False)
 
