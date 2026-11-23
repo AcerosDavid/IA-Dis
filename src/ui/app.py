@@ -255,7 +255,7 @@ class AplicacionDesk(tk.Tk):
         cuerpo = tk.Frame(self, bg=T["bg"])
         cuerpo.grid(row=1, column=0, sticky="nsew", padx=10, pady=10)
         # Layout estilo YouTube: Historial (izq) | Video (centro) | Info (der)
-        cuerpo.columnconfigure(0, weight=0, minsize=280)  # Historial - sidebar izquierda
+        cuerpo.columnconfigure(0, weight=0, minsize=300)  # Historial - sidebar izquierda
         cuerpo.columnconfigure(1, weight=1)                 # Video - área principal
         cuerpo.columnconfigure(2, weight=0, minsize=320)  # Info - sidebar derecha
         cuerpo.rowconfigure(0, weight=1)
