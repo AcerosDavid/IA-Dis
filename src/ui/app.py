@@ -329,6 +329,13 @@ class AplicacionDesk(tk.Tk):
 
         self._hist_items_youtube: dict[int, tk.Frame] = {}
 
+        # Mensaje de vacío
+        self.lbl_historial_vacio = lbl(self.hist_scroll_frame,
+                                      text="No hay análisis aún\nCarga un video para comenzar",
+                                      font=("Segoe UI", 9),
+                                      fg=T["text_dim"], bg=T["panel"])
+        self.lbl_historial_vacio.pack(pady=40)
+
     def _panel_info_sidebar(self, parent) -> None:
         """Panel derecho estilo YouTube con información y reportes."""
         cont = tk.Frame(parent, bg=T["panel"], highlightthickness=1,
@@ -819,6 +826,13 @@ class AplicacionDesk(tk.Tk):
                 self._hist_items_youtube[jid] = self._crear_item_historial_youtube(job)
             else:
                 self._actualizar_item_historial_youtube(job)
+
+        # Mostrar/ocultar mensaje de vacío
+        if hasattr(self, 'lbl_historial_vacio'):
+            if jobs:
+                self.lbl_historial_vacio.pack_forget()
+            else:
+                self.lbl_historial_vacio.pack(pady=40)
             self._hist_items_youtube[jid].pack(fill="x", pady=4)
 
         # Si no hay nada, mostrar mensaje vacío
