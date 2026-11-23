@@ -150,22 +150,27 @@ class Detector:
             print(f"[WARN] cfg/botsort_mining.yaml no encontrado — usando botsort default")
 
         if cuda:
+            print(f"[INFO] Usando PyTorch con CUDA (GPU)")
             self._load_pytorch(device="cuda")
         else:
             # Intentar OpenVINO primero (CPU Intel)
             try:
                 self._load_openvino()
+                print(f"[INFO] ✅ Backend: OpenVINO (CPU Intel optimizado)")
             except ImportError:
                 print("[WARN] openvino no instalado — intentando ONNX Runtime")
                 try:
                     import onnxruntime  # noqa: F401
                     self._load_onnx()
+                    print(f"[INFO] ✅ Backend: ONNX Runtime (CPU)")
                 except ImportError:
                     print("[WARN] onnxruntime no instalado — usando PyTorch CPU")
                     self._load_pytorch(device="cpu")
+                    print(f"[INFO] ⚠️ Backend: PyTorch CPU (más lento)")
                 except Exception as e:
                     print(f"[WARN] ONNX falló ({e}) — usando PyTorch CPU")
                     self._load_pytorch(device="cpu")
+                    print(f"[INFO] ⚠️ Backend: PyTorch CPU (más lento)")
             except Exception as e:
                 print(f"[WARN] OpenVINO falló ({e}) — intentando ONNX Runtime")
                 try:

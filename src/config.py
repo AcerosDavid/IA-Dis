@@ -35,16 +35,16 @@ class Settings(BaseSettings):
     camera_source: Optional[str] = None
 
     # ── Rendimiento del pipeline (CPU) ────────────────────────────────────────
-    # Procesar 1 de cada N frames. 1 = todos, 3 = recomendado en CPU.
-    track_skip: int = 3
-    # Resolucion de inferencia; 320 es el optimo para CPU.
-    track_imgsz: int = 320
+    # Procesar 1 de cada N frames. 1 = todos, 3 = recomendado en CPU, 5-6 = más rápido pero menos preciso.
+    track_skip: int = 5
+    # Resolucion de inferencia; 320 es el optimo para CPU, 256 = más rápido pero menos preciso.
+    track_imgsz: int = 256
     # Frames sin ver un track antes de emitir "desaparicion".
     frames_ausencia: int = 90
     # Cada cuantos frames procesados se hace COMMIT de la sesion de DB.
     flush_every_frames: int = 60
     # Forzar CPU aunque exista GPU (util en equipos con GPU debil).
-    forzar_cpu: bool = False
+    forzar_cpu: bool = True
 
     # ── Modulos opcionales ────────────────────────────────────────────────────
     ocr_habilitado: bool = False
