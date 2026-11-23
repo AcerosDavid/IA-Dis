@@ -138,6 +138,13 @@ class AplicacionDesk(tk.Tk):
         self._t_inicio = 0.0
         self._cargando = False  # evita doble carga
 
+        # Variables de configuración (inicializadas aquí para evitar errores)
+        self.var_guardar = tk.BooleanVar(value=True)
+        self.var_ocr = tk.BooleanVar(value=self.config_app.ocr_habilitado)
+        self.var_clasif = tk.BooleanVar(value=self.config_app.clasificador_habilitado)
+        self.var_skip = tk.StringVar(value=str(self.config_app.track_skip))
+        self.var_imgsz = tk.StringVar(value=str(self.config_app.track_imgsz))
+
         # Reproductor
         self._player_cap = None
         self._player_playing = False
@@ -754,7 +761,6 @@ class AplicacionDesk(tk.Tk):
         rf.pack(fill="x", pady=2)
         lbl(rf, text="Procesar 1 de cada N frames", font=("Segoe UI", 8),
             fg=T["text_dim"]).pack(side="left")
-        self.var_skip = tk.StringVar(value=str(self.config_app.track_skip))
         ttk.Combobox(rf, textvariable=self.var_skip, width=4, state="readonly",
                       values=("1", "2", "3", "4", "5", "6", "8", "10"),
                       font=("Segoe UI", 8)).pack(side="right")
@@ -769,11 +775,7 @@ class AplicacionDesk(tk.Tk):
                       values=("160", "320", "480", "640"),
                       font=("Segoe UI", 8)).pack(side="right")
 
-        # Checks
-        self.var_guardar = tk.BooleanVar(value=True)
-        self.var_ocr = tk.BooleanVar(value=self.config_app.ocr_habilitado)
-        self.var_clasif = tk.BooleanVar(value=self.config_app.clasificador_habilitado)
-
+        # Checks (variables ya inicializadas en __init__)
         for txt, var in [
             ("Guardar eventos en base de datos", self.var_guardar),
             ("Leer números de flota (OCR)", self.var_ocr),
