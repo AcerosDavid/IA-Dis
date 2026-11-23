@@ -172,6 +172,8 @@ class AplicacionDesk(tk.Tk):
             self._hist_items_youtube = {}
             self._refrescar_historial()
             self._iniciar_poll()
+            # Inicializar chip de IA
+            self._actualizar_chip_ai("inactiva")
         except Exception as e:
             print(f"[UI] Error inicializando gestor: {e}")
 
@@ -186,40 +188,59 @@ class AplicacionDesk(tk.Tk):
         self._barra_eventos()
 
     def _toolbar(self) -> None:
-        bar = tk.Frame(self, bg=T["panel"], height=54)
+        bar = tk.Frame(self, bg=T["panel"], height=56)
         bar.grid(row=0, column=0, sticky="ew")
         bar.pack_propagate(False)
 
         tk.Frame(bar, bg=T["border"], height=1).pack(side="bottom", fill="x")
 
         inner = tk.Frame(bar, bg=T["panel"])
-        inner.pack(fill="x", padx=12, pady=8)
+        inner.pack(fill="x", padx=16, pady=10)
 
-        self.b_cargar = btn(inner, "Cargar Video", self._cargar_video, "success")
-        self.b_cargar.pack(side="left", padx=(0, 6))
+        # Logo/Título
+        title_frame = tk.Frame(inner, bg=T["panel"])
+        title_frame.pack(side="left", padx=(0, 24))
+
+        lbl(title_frame, text="🎬", font=("Segoe UI", 14), fg=T["accent"], bg=T["panel"]).pack(side="left")
+        lbl(title_frame, text="IA-Dis", font=("Segoe UI", 12, "bold"),
+            fg=T["text"], bg=T["panel"]).pack(side="left", padx=(4, 0))
+
+        # Botones principales
+        self.b_cargar = btn(inner, "Cargar Video", self._cargar_video, "accent")
+        self.b_cargar.pack(side="left", padx=(0, 8))
 
         self.b_detener = btn(inner, "Detener", self._detener, "danger")
-        self.b_detener.pack(side="left", padx=6)
-        self.b_detener.configure(state="disabled", bg=T["border"],
-                                   fg=T["text_dim"], activebackground=T["border"])
+        self.b_detener.pack(side="left", padx=(0, 8))
+        self.b_detener.configure(state="disabled", bg=T["panel_alt"],
+                                   fg=T["text_dim"], activebackground=T["panel_alt"])
 
         self.b_eliminar = btn(inner, "Eliminar", self._eliminar, "danger")
-        self.b_eliminar.pack(side="left", padx=6)
-        self.b_eliminar.configure(state="disabled", bg=T["border"],
-                                    fg=T["text_dim"], activebackground=T["border"])
+        self.b_eliminar.pack(side="left", padx=(0, 8))
+        self.b_eliminar.configure(state="disabled", bg=T["panel_alt"],
+                                    fg=T["text_dim"], activebackground=T["panel_alt"])
 
+        # Info del video actual
         self.var_fuente = tk.StringVar(value="Sin video cargado")
         lbl(inner, textvariable=self.var_fuente, font=("Segoe UI", 9),
-            fg=T["text_dim"]).pack(side="left", padx=16)
+            fg=T["text_dim"], bg=T["panel"]).pack(side="left", padx=(16, 0))
+
+        # Chip de estado de IA
+        self.var_ai_estado = tk.StringVar(value="⏸ IA Inactiva")
+        self.lbl_ai_chip = tk.Label(inner, textvariable=self.var_ai_estado,
+                                   font=("Segoe UI", 8, "bold"),
+                                   bg=T["panel_alt"], fg=T["text_dim"],
+                                   padx=8, pady=4, relief="flat", bd=0)
+        self.lbl_ai_chip.pack(side="left", padx=(16, 0))
 
         # Indicador de análisis topológico
         self.var_topo_activo = tk.StringVar(value="")
         self.lbl_topo_indicador = lbl(inner, textvariable=self.var_topo_activo,
                                        font=("Segoe UI", 8, "bold"), fg=T["accent"])
-        self.lbl_topo_indicador.pack(side="left", padx=8)
+        self.lbl_topo_indicador.pack(side="left", padx=(8, 0))
 
-        self.b_topo = btn(inner, "🗺 Control Topológico", self._abrir_mapa_topologico, "accent")
-        self.b_topo.pack(side="right", padx=6)
+        # Botón de control topológico
+        self.b_topo = btn(inner, "🗺 Control Topológico", self._abrir_mapa_topologico, "success")
+        self.b_topo.pack(side="right", padx=(8, 0))
 
     def _abrir_mapa_topologico(self) -> None:
         from src.ui.topo_dispatch_view import TopologicalDispatchView
@@ -635,12 +656,14 @@ class AplicacionDesk(tk.Tk):
             self.var_topo_estado.set("▶ Analizando videos...")
             self.lbl_topo_indicador.configure(fg=T["success"])
             self.b_ver_resultados_topo.configure(state="disabled")
+            self._actualizar_chip_ai("procesando")
         else:
             self.var_topo_activo.set("")
             self.var_topo_estado.set("✓ Completado")
             self.lbl_topo_indicador.configure(fg=T["text_dim"])
             self.b_ver_resultados_topo.configure(state="normal", bg=T["accent"], fg="white",
                                                   activebackground=T["accent"])
+            self._actualizar_chip_ai("completado")
 
         # Actualizar lista de videos
         if videos:
@@ -650,6 +673,19 @@ class AplicacionDesk(tk.Tk):
                     item = self._crear_item_topo(video)
                     self._topo_items[vid_id] = item
                     item.pack(fill="x", pady=1)
+
+    def _actualizar_chip_ai(self, estado: str) -> None:
+        """Actualiza el chip de estado de IA basado en confianza."""
+        estado_map = {
+            "inactiva": ("⏸ IA Inactiva", T["text_dim"], T["panel_alt"]),
+            "procesando": ("▶ IA Procesando", T["accent"], T["panel_alt"]),
+            "completado": ("✓ Confirmado", T["success"], T["panel_alt"]),
+            "revision": ("⚠ Revisión sugerida", T["warning"], T["panel_alt"]),
+            "verificar": ("◉ Verificar", T["danger"], T["panel_alt"]),
+        }
+        texto, fg, bg = estado_map.get(estado, estado_map["inactiva"])
+        self.var_ai_estado.set(texto)
+        self.lbl_ai_chip.configure(fg=fg, bg=bg)
 
     def _crear_item_topo(self, video: dict) -> tk.Frame:
         """Crea un item visual para un video en análisis topológico."""
