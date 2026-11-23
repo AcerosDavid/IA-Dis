@@ -28,7 +28,11 @@ def _configurar_tcl_tk() -> None:
 
 _configurar_tcl_tk()
 
-RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
+if getattr(sys, "frozen", False):
+    # En el .exe los recursos viven junto al ejecutable, no en _internal.
+    RAIZ_PROYECTO = Path(sys.executable).resolve().parent
+else:
+    RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -47,33 +51,35 @@ except ImportError:
     ImageTk = None
 
 
-# ── Tema claro, simple y accesible ──────────────────────────────────────────────
+# ── Tema morado dark mode moderno ──────────────────────────────────────────────
 
 T = {
-    "bg":           "#eef1f6",
-    "panel":        "#ffffff",
-    "panel_alt":    "#f7f8fa",
-    "border":       "#dfe3e8",
-    "text":         "#1e293b",
-    "text_dim":     "#64748b",
-    "accent":       "#2563eb",
-    "accent_light": "#dbeafe",
-    "success":      "#16a34a",
-    "success_light":"#dcfce7",
-    "warning":      "#d97706",
-    "warning_light":"#fef3c7",
-    "danger":       "#dc2626",
-    "danger_light": "#fee2e2",
-    "track":        "#e2e8f0",
+    "bg":           "#0f0f1a",           # Fondo base muy oscuro con tinte morado
+    "panel":        "#1a1a2e",           # Superficie panel (morado oscuro)
+    "panel_alt":    "#2d2d44",           # Superficie alt (hover states)
+    "border":       "#4a4a6a",           # Bordes sutiles
+    "text":         "#e2e2e8",           # Texto primario (off-white)
+    "text_dim":     "#a0a0b0",           # Texto secundario (muted)
+    "accent":       "#8b5cf6",           # Accent morado (violet-500)
+    "accent_light": "#ede9fe",           # Accent light (violet-100)
+    "success":      "#10b981",           # Success (emerald-500)
+    "success_light":"#d1fae5",           # Success light
+    "warning":      "#f59e0b",           # Warning (amber-500)
+    "warning_light":"#fef3c7",           # Warning light
+    "danger":       "#ef4444",           # Danger (red-500)
+    "danger_light": "#fee2e2",           # Danger light
+    "track":        "#2d2d44",           # Track/inputs
 }
 
 ESTADO_INFO = {
-    "pendiente":       ("En espera",      T["text_dim"],   "◐"),
-    "procesando":      ("Analizando...",   T["accent"],    "▶"),
-    "generando_video": ("Generando video", T["accent"],    "◈"),
-    "completado":      ("Completado",      T["success"],   "✓"),
-    "error":           ("Error",           T["danger"],    "✗"),
-    "cancelado":       ("Cancelado",       T["warning"],   "⊘"),
+    "pendiente":       ("En espera",        T["text_dim"],   "◐"),
+    "procesando":      ("Analizando...",     T["accent"],    "▶"),
+    "generando_video": ("Generando video",   T["accent"],    "◈"),
+    "completado":      ("Confirmado",       T["success"],   "✓"),
+    "revision":        ("Revisión sugerida", T["warning"],   "⚠"),
+    "verificar":       ("Verificar",        T["danger"],     "◉"),
+    "error":           ("Error",            T["danger"],    "✗"),
+    "cancelado":       ("Cancelado",        T["warning"],   "⊘"),
 }
 
 TIPO_COLOR = {
@@ -86,11 +92,11 @@ TIPO_COLOR = {
 # ── Helpers simples ─────────────────────────────────────────────────────────────
 
 def btn(parent, text, command, color="accent", width=None):
-    """Botón plano limpio."""
+    """Botón moderno con tema morado dark mode."""
     bg = T.get(color, T["accent"])
-    b = tk.Button(parent, text=text, command=command, font=("Segoe UI", 9),
-                  bg=bg, fg="white", activebackground=bg, activeforeground="white",
-                  bd=0, relief="flat", padx=14, pady=7, cursor="hand2")
+    b = tk.Button(parent, text=text, command=command, font=("Segoe UI", 9, "bold"),
+                  bg=bg, fg="white", activebackground=T["panel_alt"], activeforeground="white",
+                  bd=0, relief="flat", padx=16, pady=8, cursor="hand2")
     if width:
         b.configure(width=width)
     return b
@@ -409,7 +415,7 @@ class AplicacionDesk(tk.Tk):
         cont.rowconfigure(0, weight=1)
 
         # Canvas de video
-        self.canvas = tk.Canvas(cont, bg="#0d1117", highlightthickness=0)
+        self.canvas = tk.Canvas(cont, bg=T["bg"], highlightthickness=0)
         self.canvas.grid(row=0, column=0, sticky="nsew")
         self._dibujar_placeholder()
 
@@ -484,24 +490,24 @@ class AplicacionDesk(tk.Tk):
         cx, cy = w // 2, h // 2
 
         c.create_text(cx, cy - 50, text="Analizando video...",
-                       font=("Segoe UI", 16, "bold"), fill="#60a5fa")
+                       font=("Segoe UI", 16, "bold"), fill=T["accent"])
 
         # Barra de progreso
         bw = min(w - 160, 440)
         bx = cx - bw // 2
         by = cy - 10
         bh = 22
-        c.create_rectangle(bx, by, bx + bw, by + bh, fill="#1e293b", outline="#334155")
+        c.create_rectangle(bx, by, bx + bw, by + bh, fill=T["panel_alt"], outline=T["border"])
         fw = int(bw * pct / 100)
         if fw > 0:
-            c.create_rectangle(bx, by, bx + fw, by + bh, fill="#3b82f6", outline="")
+            c.create_rectangle(bx, by, bx + fw, by + bh, fill=T["accent"], outline="")
         c.create_text(cx, by + bh // 2, text=f"{pct:.1f}%",
                        font=("Segoe UI", 10, "bold"), fill="white")
 
         total_s = str(total) if total else "?"
         c.create_text(cx, by + bh + 22,
                        text=f"Frame {frame} / {total_s}    {fps:.1f} FPS    Activos: {activos}",
-                       font=("Segoe UI", 9), fill="#94a3b8")
+                       font=("Segoe UI", 9), fill=T["text_dim"])
 
     def _dibujar_completado(self) -> None:
         c = self.canvas
