@@ -441,42 +441,47 @@ class AplicacionDesk(tk.Tk):
         self._dibujar_placeholder()
 
         # Controles del reproductor
-        ctrl = tk.Frame(cont, bg=T["panel_alt"])
+        ctrl = tk.Frame(cont, bg=T["panel_alt"], height=52)
         ctrl.grid(row=1, column=0, sticky="ew")
+        ctrl.pack_propagate(False)
         ctrl.columnconfigure(3, weight=1)
 
-        self.b_play = btn(ctrl, "▶", self._player_play_pause, "accent", width=3)
-        self.b_play.grid(row=0, column=0, padx=(6, 2), pady=6)
-        self.b_play.configure(state="disabled", bg=T["border"], fg=T["text_dim"],
-                               activebackground=T["border"])
+        # Botón Play/Pause
+        self.b_play = btn(ctrl, "▶", self._player_play_pause, "accent", width=4)
+        self.b_play.grid(row=0, column=0, padx=(8, 4), pady=8)
+        self.b_play.configure(state="disabled", bg=T["panel"],
+                               fg=T["text_dim"], activebackground=T["panel_alt"])
 
-        self.b_stop = btn(ctrl, "■", self._player_stop, "danger", width=3)
-        self.b_stop.grid(row=0, column=1, padx=2, pady=6)
-        self.b_stop.configure(state="disabled", bg=T["border"], fg=T["text_dim"],
-                               activebackground=T["border"])
+        # Botón Stop
+        self.b_stop = btn(ctrl, "■", self._player_stop, "danger", width=4)
+        self.b_stop.grid(row=0, column=1, padx=4, pady=8)
+        self.b_stop.configure(state="disabled", bg=T["panel"],
+                               fg=T["text_dim"], activebackground=T["panel_alt"])
 
         # Botón de velocidad — cicla entre x0.25, x0.5, x1, x2, x4, x8
         self.b_vel = tk.Button(ctrl, text="x1", command=self._player_vel_ciclar,
                                 font=("Segoe UI", 8, "bold"),
-                                bg=T["border"], fg=T["text_dim"],
+                                bg=T["panel"], fg=T["text_dim"],
                                 activebackground=T["panel_alt"],
-                                activeforeground=T["text"],
-                                bd=0, relief="flat", padx=10, pady=7,
+                                activeforeground=T["accent"],
+                                bd=0, relief="flat", padx=12, pady=8,
                                 state="disabled", cursor="hand2", width=5)
-        self.b_vel.grid(row=0, column=2, padx=2, pady=6)
+        self.b_vel.grid(row=0, column=2, padx=4, pady=8)
 
+        # Slider de progreso
         self.slider = tk.Scale(ctrl, from_=0, to=100, orient="horizontal",
                                command=self._player_seek, bg=T["panel_alt"],
-                               fg=T["text"], troughcolor=T["track"],
+                               fg=T["accent"], troughcolor=T["track"],
                                highlightthickness=0, bd=0, showvalue=False,
                                sliderrelief="flat", state="disabled")
-        self.slider.grid(row=0, column=3, sticky="ew", padx=4, pady=6)
+        self.slider.grid(row=0, column=3, sticky="ew", padx=8, pady=8)
         self.slider.bind("<ButtonPress-1>", self._on_slider_press)
         self.slider.bind("<ButtonRelease-1>", self._on_slider_release)
 
+        # Tiempo actual/total
         self.var_tiempo = tk.StringVar(value="0:00 / 0:00")
-        lbl(ctrl, textvariable=self.var_tiempo, font=("Segoe UI", 8),
-            fg=T["text_dim"], bg=T["panel_alt"]).grid(row=0, column=4, padx=8)
+        lbl(ctrl, textvariable=self.var_tiempo, font=("Segoe UI", 8, "bold"),
+            fg=T["text_dim"], bg=T["panel_alt"]).grid(row=0, column=4, padx=(4, 12))
 
     def _dibujar_placeholder(self) -> None:
         c = self.canvas
@@ -495,10 +500,10 @@ class AplicacionDesk(tk.Tk):
         self._canvas_img_id = None
         c.create_text(w // 2, h // 2 - 10,
                        text="Carga un video para comenzar",
-                       font=("Segoe UI", 14), fill="#64748b")
+                       font=("Segoe UI", 14, "bold"), fill=T["text_dim"])
         c.create_text(w // 2, h // 2 + 16,
                        text="El análisis se ejecutará en segundo plano",
-                       font=("Segoe UI", 9), fill="#475569")
+                       font=("Segoe UI", 9), fill=T["text_dim"])
 
     def _dibujar_progreso(self, pct, frame, total, fps, activos) -> None:
         c = self.canvas
@@ -539,10 +544,10 @@ class AplicacionDesk(tk.Tk):
         if w < 10:
             return
         c.create_text(w // 2, h // 2 - 10, text="Análisis completado",
-                       font=("Segoe UI", 14, "bold"), fill="#4ade80")
+                       font=("Segoe UI", 14, "bold"), fill=T["success"])
         c.create_text(w // 2, h // 2 + 16,
                        text="Pulsa ▶ para ver el video procesado",
-                       font=("Segoe UI", 9), fill="#64748b")
+                       font=("Segoe UI", 9), fill=T["text_dim"])
 
     # ── Panel lateral (derecha): métricas + configuración + historial ────────────
 
