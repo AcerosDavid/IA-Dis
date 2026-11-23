@@ -274,24 +274,24 @@ class AplicacionDesk(tk.Tk):
         cont.pack_propagate(False)
 
         # Header con título y filtros
-        hdr = tk.Frame(cont, bg=T["panel"], height=50)
+        hdr = tk.Frame(cont, bg=T["panel"], height=56)
         hdr.pack(fill="x")
         hdr.pack_propagate(False)
 
-        lbl(hdr, text="📚 Historial", font=("Segoe UI", 10, "bold"),
-            fg=T["text"], bg=T["panel"]).pack(side="left", padx=10, pady=12)
+        lbl(hdr, text="📚 Historial", font=("Segoe UI", 11, "bold"),
+            fg=T["text"], bg=T["panel"]).pack(side="left", padx=12, pady=14)
 
         # Filtros
         filter_frame = tk.Frame(hdr, bg=T["panel"])
-        filter_frame.pack(side="right", padx=10, pady=8)
+        filter_frame.pack(side="right", padx=12, pady=10)
 
         # Filtro por nombre
         tk.Label(filter_frame, text="🔍", font=("Segoe UI", 9),
                 fg=T["text_dim"], bg=T["panel"]).pack(side="left")
         self.var_filtro_nombre = tk.StringVar()
         self.ent_filtro_nombre = tk.Entry(filter_frame, textvariable=self.var_filtro_nombre,
-                                          font=("Segoe UI", 8), width=12, bg=T["panel_alt"],
-                                          fg=T["text"], bd=1, relief="solid")
+                                          font=("Segoe UI", 8), width=14, bg=T["panel_alt"],
+                                          fg=T["text"], bd=0, relief="flat", insertbackground=T["accent"])
         self.ent_filtro_nombre.pack(side="left", padx=4)
         self.ent_filtro_nombre.bind("<KeyRelease>", self._filtrar_historial)
 
@@ -301,7 +301,7 @@ class AplicacionDesk(tk.Tk):
         self.var_filtro_fecha = tk.StringVar()
         self.combo_filtro_fecha = ttk.Combobox(filter_frame, textvariable=self.var_filtro_fecha,
                                                 values=["Todos", "Hoy", "Ayer", "Últimos 7 días"],
-                                                state="readonly", width=10, font=("Segoe UI", 8))
+                                                state="readonly", width=12, font=("Segoe UI", 8))
         self.combo_filtro_fecha.pack(side="left", padx=4)
         self.combo_filtro_fecha.bind("<<ComboboxSelected>>", self._filtrar_historial)
 
@@ -310,7 +310,7 @@ class AplicacionDesk(tk.Tk):
         # Contenedor scrollable de videos
         canvas_s = tk.Canvas(cont, bg=T["panel"], highlightthickness=0)
         sb = tk.Scrollbar(cont, orient="vertical", command=canvas_s.yview,
-                         bg=T["panel"], troughcolor=T["panel_alt"])
+                         bg=T["panel"], troughcolor=T["panel_alt"], width=8)
         canvas_s.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         canvas_s.pack(side="left", fill="both", expand=True)
@@ -824,32 +824,39 @@ class AplicacionDesk(tk.Tk):
         self._actualizar_seleccion_historial()
 
     def _crear_item_historial_youtube(self, job: dict) -> tk.Frame:
-        """Crea un item estilo YouTube (miniatura + título + fecha)."""
+        """Crea un item estilo YouTube (miniatura + título + fecha) con tema morado."""
         estado_txt, estado_color, estado_sym = ESTADO_INFO.get(
             job["estado"], ("?", T["text_dim"], "?"))
         completado = job["estado"] == "completado" and job["video_disponible"]
         es_seleccionado = job["id"] == self._job_seleccionado
 
-        item = tk.Frame(self.hist_scroll_frame, bg=T["panel"],
-                        highlightthickness=2 if es_seleccionado else 1,
+        # Color de fondo del item cambia si está seleccionado
+        bg_item = T["panel_alt"] if es_seleccionado else T["panel"]
+
+        item = tk.Frame(self.hist_scroll_frame, bg=bg_item,
+                        highlightthickness=1 if es_seleccionado else 0,
                         highlightbackground=T["accent"] if es_seleccionado else T["border"],
                         cursor="hand2")
-        item.pack(fill="x", pady=4)
+        item.pack(fill="x", pady=3, padx=4)
 
         # Layout horizontal: miniatura (izq) + info (der)
         item.columnconfigure(1, weight=1)
 
-        # Miniatura (placeholder - rectángulo gris)
+        # Miniatura (placeholder con gradiente morado)
         thumb = tk.Frame(item, bg=T["panel_alt"], width=100, height=56)
         thumb.grid(row=0, column=0, padx=8, pady=6)
         thumb.pack_propagate(False)
 
+        # Overlay de estado en miniatura
+        thumb_bg = tk.Frame(thumb, bg=T["accent"], width=100, height=56)
+        thumb_bg.place(relx=0, rely=0, relwidth=1, relheight=1)
+
         # Estado en miniatura
         lbl(thumb, text=estado_sym, font=("Segoe UI", 12, "bold"),
-            fg=estado_color, bg=T["panel_alt"]).place(relx=0.5, rely=0.5, anchor="center")
+            fg="white", bg=T["accent"]).place(relx=0.5, rely=0.5, anchor="center")
 
         # Información del video
-        info = tk.Frame(item, bg=T["panel"])
+        info = tk.Frame(item, bg=bg_item)
         info.grid(row=0, column=1, sticky="nsew", padx=(0, 8), pady=6)
 
         # Título
@@ -857,23 +864,23 @@ class AplicacionDesk(tk.Tk):
         if len(nombre) > 28:
             nombre = nombre[:26] + "…"
         lbl(info, text=nombre, font=("Segoe UI", 9, "bold"),
-            fg=T["text"], bg=T["panel"]).pack(anchor="w")
+            fg=T["text"], bg=bg_item).pack(anchor="w")
 
         # Fecha
         from datetime import datetime
         fecha = datetime.fromtimestamp(job.get("fecha", 0)).strftime("%d/%m/%Y %H:%M")
         lbl(info, text=fecha, font=("Segoe UI", 7),
-            fg=T["text_dim"], bg=T["panel"]).pack(anchor="w", pady=(2, 0))
+            fg=T["text_dim"], bg=bg_item).pack(anchor="w", pady=(2, 0))
 
         # Estado y duración
-        estado_row = tk.Frame(info, bg=T["panel"])
+        estado_row = tk.Frame(info, bg=bg_item)
         estado_row.pack(anchor="w", pady=(2, 0))
         lbl(estado_row, text=estado_txt, font=("Segoe UI", 7, "bold"),
-            fg=estado_color, bg=T["panel"]).pack(side="left")
+            fg=estado_color, bg=bg_item).pack(side="left")
         if job.get("duracion_segundos"):
             duracion = f"{job['duracion_segundos']:.0f}s"
             lbl(estado_row, text=f" • {duracion}", font=("Segoe UI", 7),
-                fg=T["text_dim"], bg=T["panel"]).pack(side="left")
+                fg=T["text_dim"], bg=bg_item).pack(side="left")
 
         # Click handler
         jid = job["id"]
