@@ -337,19 +337,19 @@ class AplicacionDesk(tk.Tk):
         cont.pack_propagate(False)
 
         # Header
-        hdr = tk.Frame(cont, bg=T["panel"], height=50)
+        hdr = tk.Frame(cont, bg=T["panel"], height=56)
         hdr.pack(fill="x")
         hdr.pack_propagate(False)
 
-        lbl(hdr, text="📊 Información", font=("Segoe UI", 10, "bold"),
-            fg=T["text"], bg=T["panel"]).pack(side="left", padx=10, pady=12)
+        lbl(hdr, text="📊 Información", font=("Segoe UI", 11, "bold"),
+            fg=T["text"], bg=T["panel"]).pack(side="left", padx=12, pady=14)
 
         tk.Frame(cont, bg=T["border"], height=1).pack(fill="x")
 
         # Contenedor scrollable
         canvas_s = tk.Canvas(cont, bg=T["panel"], highlightthickness=0)
         sb = tk.Scrollbar(cont, orient="vertical", command=canvas_s.yview,
-                         bg=T["panel"], troughcolor=T["panel_alt"])
+                         bg=T["panel"], troughcolor=T["panel_alt"], width=8)
         canvas_s.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         canvas_s.pack(side="left", fill="both", expand=True)
@@ -368,15 +368,16 @@ class AplicacionDesk(tk.Tk):
 
         # Secciones de información
         self._panel_info_detalle(self.info_scroll_frame)
+        self._panel_metricas(self.info_scroll_frame)
         self._panel_info_reportes(self.info_scroll_frame)
         self._panel_topo(self.info_scroll_frame)
 
     def _panel_info_detalle(self, parent) -> None:
-        """Detalle del análisis seleccionado."""
+        """Detalle del análisis seleccionado con chip de confianza AI."""
         seccion(parent, "Detalle del Análisis")
 
         f = tk.Frame(parent, bg=T["panel"])
-        f.pack(fill="x", padx=10, pady=8)
+        f.pack(fill="x", padx=12, pady=10)
 
         self.var_sel_nombre = tk.StringVar(value="Ninguno seleccionado")
         self.var_sel_fecha = tk.StringVar(value="—")
@@ -390,27 +391,35 @@ class AplicacionDesk(tk.Tk):
             ("Duración:", self.var_sel_duracion),
         ]:
             rf = tk.Frame(f, bg=T["panel"])
-            rf.pack(fill="x", pady=2)
+            rf.pack(fill="x", pady=3)
             lbl(rf, text=lbl_text, font=("Segoe UI", 8),
                 fg=T["text_dim"], bg=T["panel"]).pack(side="left")
             lbl(rf, textvariable=var, font=("Segoe UI", 8, "bold"),
                 fg=T["text"], bg=T["panel"]).pack(side="right")
+
+        # Chip de confianza AI
+        self.var_sel_confianza = tk.StringVar(value="⏸ Sin análisis")
+        self.lbl_sel_confianza = tk.Label(f, textvariable=self.var_sel_confianza,
+                                         font=("Segoe UI", 8, "bold"),
+                                         bg=T["panel_alt"], fg=T["text_dim"],
+                                         padx=8, pady=4, relief="flat", bd=0)
+        self.lbl_sel_confianza.pack(fill="x", pady=(6, 0))
 
     def _panel_info_reportes(self, parent) -> None:
         """Sección de reportes disponibles."""
         seccion(parent, "Reportes Disponibles")
 
         f = tk.Frame(parent, bg=T["panel"])
-        f.pack(fill="x", padx=10, pady=8)
+        f.pack(fill="x", padx=12, pady=10)
 
         self.lista_reportes = tk.Frame(f, bg=T["panel"])
-        self.lista_reportes.pack(fill="x", pady=(2, 0))
+        self.lista_reportes.pack(fill="x", pady=(4, 0))
         self._reporte_items: dict[str, tk.Frame] = {}
 
-        self.b_generar_reporte = btn(f, "📄 Generar Reporte", self._generar_reporte, "success")
-        self.b_generar_reporte.pack(fill="x", pady=(6, 0))
-        self.b_generar_reporte.configure(state="disabled", bg=T["border"],
-                                         fg=T["text_dim"], activebackground=T["border"])
+        self.b_generar_reporte = btn(f, "📄 Generar Reporte", self._generar_reporte, "accent")
+        self.b_generar_reporte.pack(fill="x", pady=(8, 0))
+        self.b_generar_reporte.configure(state="disabled", bg=T["panel_alt"],
+                                         fg=T["text_dim"], activebackground=T["panel_alt"])
 
     def _generar_reporte(self) -> None:
         """Genera reporte del análisis seleccionado."""
@@ -587,18 +596,18 @@ class AplicacionDesk(tk.Tk):
         seccion(parent, "Métricas en tiempo real")
 
         f = tk.Frame(parent, bg=T["panel"])
-        f.pack(fill="x", padx=10, pady=8)
+        f.pack(fill="x", padx=12, pady=10)
 
         # Progreso
         pf = tk.Frame(f, bg=T["panel"])
-        pf.pack(fill="x", pady=2)
+        pf.pack(fill="x", pady=4)
         lbl(pf, text="Progreso", font=("Segoe UI", 8), fg=T["text_dim"]).pack(side="left")
         self.var_progreso = tk.StringVar(value="0%")
         lbl(pf, textvariable=self.var_progreso, font=("Segoe UI", 8, "bold"),
             fg=T["accent"]).pack(side="right")
 
         self.bar_progreso = tk.Canvas(f, height=10, bg=T["track"], highlightthickness=0)
-        self.bar_progreso.pack(fill="x", pady=(2, 6))
+        self.bar_progreso.pack(fill="x", pady=(4, 8))
 
         # Métricas en grid 2x3 (frame separado para no mezclar pack y grid)
         grid_f = tk.Frame(f, bg=T["panel"])
@@ -619,40 +628,40 @@ class AplicacionDesk(tk.Tk):
             col = i % 2
             card = tk.Frame(grid_f, bg=T["panel_alt"], highlightthickness=1,
                            highlightbackground=T["border"])
-            card.grid(row=row, column=col, sticky="ew", padx=2, pady=2)
+            card.grid(row=row, column=col, sticky="ew", padx=3, pady=3)
             lbl(card, text=nombre, font=("Segoe UI", 7), fg=T["text_dim"],
-                bg=T["panel_alt"]).pack(anchor="w", padx=6, pady=(4, 0))
+                bg=T["panel_alt"]).pack(anchor="w", padx=8, pady=(6, 0))
             var = tk.StringVar(value="0")
             setattr(self, var_name, var)
             lbl(card, textvariable=var, font=("Segoe UI", 16, "bold"),
-                fg=color, bg=T["panel_alt"]).pack(anchor="w", padx=6, pady=(0, 4))
+                fg=color, bg=T["panel_alt"]).pack(anchor="w", padx=8, pady=(0, 6))
 
     def _panel_topo(self, parent) -> None:
         """Panel para mostrar estado del análisis topológico."""
         seccion(parent, "Análisis Topológico")
 
         f = tk.Frame(parent, bg=T["panel"])
-        f.pack(fill="x", padx=10, pady=8)
+        f.pack(fill="x", padx=12, pady=10)
 
         # Estado del análisis
         self.var_topo_estado = tk.StringVar(value="⏸ Inactivo")
         lbl(f, textvariable=self.var_topo_estado, font=("Segoe UI", 9, "bold"),
-            fg=T["text_dim"], bg=T["panel"]).pack(anchor="w", pady=2)
+            fg=T["text_dim"], bg=T["panel"]).pack(anchor="w", pady=4)
 
         # Barra de progreso topológico
         self.bar_topo = tk.Canvas(f, height=6, bg=T["track"], highlightthickness=0)
-        self.bar_topo.pack(fill="x", pady=(4, 6))
+        self.bar_topo.pack(fill="x", pady=(6, 8))
 
         # Lista de videos en análisis
         self.lista_topo = tk.Frame(f, bg=T["panel"])
-        self.lista_topo.pack(fill="x", pady=(2, 0))
+        self.lista_topo.pack(fill="x", pady=(4, 0))
         self._topo_items: dict[str, tk.Frame] = {}
 
         # Botón para ver resultados
-        self.b_ver_resultados_topo = btn(f, "📁 Ver Resultados", self._ver_resultados_topo, "accent")
-        self.b_ver_resultados_topo.pack(fill="x", pady=(6, 0))
-        self.b_ver_resultados_topo.configure(state="disabled", bg=T["border"],
-                                              fg=T["text_dim"], activebackground=T["border"])
+        self.b_ver_resultados_topo = btn(f, "📁 Ver Resultados", self._ver_resultados_topo, "success")
+        self.b_ver_resultados_topo.pack(fill="x", pady=(8, 0))
+        self.b_ver_resultados_topo.configure(state="disabled", bg=T["panel_alt"],
+                                              fg=T["text_dim"], activebackground=T["panel_alt"])
 
     def actualizar_estado_topo(self, activo: bool, videos: list = None) -> None:
         """Actualiza el indicador visual del análisis topológico."""
