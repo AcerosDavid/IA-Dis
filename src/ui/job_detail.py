@@ -35,7 +35,7 @@ from src.database.db import RepositorioDispatch, RepositorioEventos, Repositorio
 from src.ui.context import AppContext
 from src.ui.theme import C
 from src.ui.video_player import VideoPlayerWidget
-from src.ui.widgets import Badge, Card, EmptyState, estado_badge
+from src.ui.widgets import Badge, Card, EmptyState, estado_badge, icon_button
 
 
 ESTADOS_ACTIVOS = {"pendiente", "procesando", "generando_video"}
@@ -225,9 +225,12 @@ class JobDetailDialog(QDialog):
         self.btn_pdf.clicked.connect(self._generar_pdf)
         top.addWidget(self.btn_pdf)
         rl.addLayout(top)
-        self.tab_rep = QTableWidget(0, 4)
-        self.tab_rep.setHorizontalHeaderLabels(["Título", "Formato", "Fecha", "Archivo"])
+        self.tab_rep = QTableWidget(0, 5)
+        self.tab_rep.setHorizontalHeaderLabels(
+            ["Título", "Formato", "Fecha", "Archivo", ""])
         self.tab_rep.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.tab_rep.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tab_rep.setColumnWidth(4, 80)
         self.tab_rep.verticalHeader().setVisible(False)
         self.tab_rep.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tab_rep.setMaximumHeight(180)
@@ -494,7 +497,8 @@ class JobDetailDialog(QDialog):
                         job_tag=f"job{self.job_id}")
 
             scene = self._mapa_scene
-            if grafo.get("fondo"):
+            tiene_fondo = bool(grafo.get("fondo"))
+            if tiene_fondo:
                 scene.set_fondo(grafo["fondo"])
             else:
                 scene.setSceneRect(QRectF(-2000, -2000, 4000, 4000))
@@ -524,6 +528,12 @@ class JobDetailDialog(QDialog):
                 [(zona_item, tracks)]
                 if zona_item is not None and tracks else []
             )
+
+            # Sin fondo: ajustar el lienzo al área real de las zonas
+            if not tiene_fondo and items:
+                scene.setSceneRect(
+                    scene.itemsBoundingRect().adjusted(-140, -140, 140, 140))
+
             self._mapa_view.resetTransform()
             self._mapa_view.fitInView(
                 scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
@@ -634,14 +644,43 @@ class JobDetailDialog(QDialog):
         try:
             with get_session() as s:
                 reps = RepositorioDispatch(s).listar_reportes(job_id=self.job_id)
-                datos = [(r.titulo, r.formato.upper(), r.creado_en[:16],
-                          os.path.basename(r.ruta_archivo or "")) for r in reps]
+                datos = [(r.id, r.titulo, r.formato.upper(), r.creado_en[:16],
+                          os.path.basename(r.ruta_archivo or ""), r.ruta_archivo)
+                         for r in reps]
         except Exception:
             datos = []
         self.tab_rep.setRowCount(len(datos))
-        for i, row in enumerate(datos):
-            for j, v in enumerate(row):
-                self.tab_rep.setItem(i, j, QTableWidgetItem(v))
+        for i, (rid, titulo, formato, fecha, arch, ruta) in enumerate(datos):
+            for j, v in enumerate([titulo, formato, fecha, arch]):
+                item = QTableWidgetItem(v)
+                if j == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, rid)
+                self.tab_rep.setItem(i, j, item)
+            bd = icon_button("trash", "Eliminar reporte")
+            bd.clicked.connect(lambda _c, r=rid: self._eliminar_reporte(r))
+            self.tab_rep.setCellWidget(i, 4, bd)
+
+    def _eliminar_reporte(self, reporte_id: int) -> None:
+        r = QMessageBox.question(
+            self, "Eliminar reporte",
+            "Se eliminará el registro y el archivo asociado.\n¿Continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if r != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with get_session() as s:
+                ruta = RepositorioDispatch(s).eliminar_reporte(reporte_id)
+        except Exception as e:
+            QMessageBox.warning(self, "Error", f"No se pudo eliminar:\n{e}")
+            return
+        if ruta:
+            try:
+                if os.path.exists(ruta):
+                    os.remove(ruta)
+            except OSError:
+                pass
+        self._cargar_reportes()
 
     @staticmethod
     def _fmt(seg: float | None) -> str:

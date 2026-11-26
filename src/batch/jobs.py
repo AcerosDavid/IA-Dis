@@ -188,12 +188,13 @@ class GestorJobs:
 
         # Ruta de salida del video anotado
         stem, _ = os.path.splitext(nombre_archivo)
+        ruta_salida = os.path.join(self.config.output_dir, f"{stem}_anotado.mp4")
 
         # Crear job en DB
         with get_session() as session:
             repo = RepositorioJobs(session)
             job = repo.crear({
-                "nombre_original":  nombre,
+                "nombre_original":  nombre or nombre_archivo,
                 "ruta_original":     ruta_local,
                 "ruta_salida":       ruta_salida,
                 "estado":            "pendiente",
@@ -223,7 +224,7 @@ class GestorJobs:
 
         return {
             "job_id": job_id,
-            "nombre": nombre,
+            "nombre": nombre or nombre_archivo,
             "ruta_local": ruta_local,
             "duracion_seg": info["duracion_seg"],
             "resolucion": info["resolucion"],

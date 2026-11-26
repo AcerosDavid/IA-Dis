@@ -1,13 +1,14 @@
 """Componentes reutilizables del tema DISPATCH."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -81,6 +82,35 @@ class IconWidget(QWidget):
         if self._renderer and self._renderer.isValid():
             self._renderer.render(p, self.rect())
         p.end()
+
+
+def icon_button(name: str, tooltip: str = "", color: str | None = None,
+                size: int = 30, parent=None) -> QPushButton:
+    """QPushButton con solo icono (sin texto) renderizado desde ICONS."""
+    btn = QPushButton(parent)
+    btn.setFixedSize(size, size)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    if tooltip:
+        btn.setToolTip(tooltip)
+    paths = ICONS.get(name)
+    col = color or C.TEXT_DIM
+    if paths:
+        d = " ".join(paths)
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+            f'fill="none" stroke="{col}" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round">'
+            f'<path d="{d}"/></svg>'
+        )
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        ren = QSvgRenderer(svg.encode("utf-8"))
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ren.render(p, pm.rect())
+        p.end()
+        btn.setIcon(QIcon(pm))
+    return btn
 
 
 # ── Badges de estado ───────────────────────────────────────────────────────────

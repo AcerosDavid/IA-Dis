@@ -25,7 +25,7 @@ from src.database.models import VideoJob
 from src.database.models_topology import TopologiaNodo
 from src.ui.context import AppContext
 from src.ui.theme import C
-from src.ui.widgets import Card, SectionTitle
+from src.ui.widgets import Card, SectionTitle, icon_button
 
 
 class ReportsPage(QWidget):
@@ -140,10 +140,10 @@ class ReportsPage(QWidget):
         c4l.addLayout(top)
 
         self.tab = QTableWidget(0, 5)
-        self.tab.setHorizontalHeaderLabels(["Título", "Tipo", "Fecha", "Archivo", ""])
+        self.tab.setHorizontalHeaderLabels(["Título", "Tipo", "Fecha", "Archivo", "Acciones"])
         self.tab.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.tab.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.tab.setColumnWidth(4, 90)
+        self.tab.setColumnWidth(4, 160)
         self.tab.verticalHeader().setVisible(False)
         self.tab.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         c4l.addWidget(self.tab, 1)
@@ -194,20 +194,52 @@ class ReportsPage(QWidget):
             with get_session() as s:
                 reps = RepositorioDispatch(s).listar_reportes()
                 datos = [
-                    (r.titulo, r.tipo, r.creado_en[:16],
+                    (r.id, r.titulo, r.tipo, r.creado_en[:16],
                      os.path.basename(r.ruta_archivo or "—"), r.ruta_archivo)
                     for r in reps
                 ]
         except Exception:
             datos = []
         self.tab.setRowCount(len(datos))
-        for i, (titulo, tipo, fecha, arch, ruta) in enumerate(datos):
+        for i, (rid, titulo, tipo, fecha, arch, ruta) in enumerate(datos):
             for j, v in enumerate([titulo, tipo, fecha, arch]):
-                self.tab.setItem(i, j, QTableWidgetItem(v))
-            b = QPushButton("Abrir")
-            b.setFixedHeight(26)
+                item = QTableWidgetItem(v)
+                if j == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, rid)
+                self.tab.setItem(i, j, item)
+            aw = QWidget()
+            al = QHBoxLayout(aw)
+            al.setContentsMargins(4, 2, 4, 2)
+            al.setSpacing(6)
+            b = icon_button("report", "Abrir reporte")
             b.clicked.connect(lambda _c, r=ruta: self._abrir(r))
-            self.tab.setCellWidget(i, 4, b)
+            al.addWidget(b)
+            bd = icon_button("trash", "Eliminar reporte")
+            bd.clicked.connect(lambda _c, r=rid: self._eliminar(r))
+            al.addWidget(bd)
+            self.tab.setCellWidget(i, 4, aw)
+
+    def _eliminar(self, reporte_id: int) -> None:
+        r = QMessageBox.question(
+            self, "Eliminar reporte",
+            "Se eliminará el registro y el archivo PDF/Excel asociado.\n¿Continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if r != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with get_session() as s:
+                ruta = RepositorioDispatch(s).eliminar_reporte(reporte_id)
+        except Exception as e:
+            QMessageBox.warning(self, "Error", f"No se pudo eliminar:\n{e}")
+            return
+        if ruta:
+            try:
+                if os.path.exists(ruta):
+                    os.remove(ruta)
+            except OSError:
+                pass
+        self._cargar_reportes()
 
     # ── Generación ─────────────────────────────────────────────────────────────
     def _gen_video(self) -> None:

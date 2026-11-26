@@ -99,70 +99,88 @@ class VideoReaderThread(QThread):
             self.error.emit(f"No se pudo abrir: {os.path.basename(self.path)}")
             return
 
-        self.fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        self.total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        self.duration = self.total_frames / self.fps if self.fps else 0.0
+        try:
+            self.fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+            self.total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            self.duration = self.total_frames / self.fps if self.fps else 0.0
 
-        with self._lock:
-            self._running = True
-
-        last_t = time.perf_counter()
-        frame_idx = 0
-
-        while True:
             with self._lock:
-                if not self._running:
+                self._running = True
+
+            last_t = time.perf_counter()
+            frame_idx = 0
+
+            while True:
+                with self._lock:
+                    if not self._running:
+                        break
+                    paused = self._paused
+                    seek = self._seek_frame
+                    self._seek_frame = None
+                    speed = self._speed
+
+                if paused:
+                    time.sleep(0.05)
+                    continue
+
+                if seek is not None and seek != frame_idx:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, seek)
+                    frame_idx = seek
+
+                # Verificar de nuevo antes de la lectura bloqueante
+                with self._lock:
+                    if not self._running:
+                        break
+
+                ok, frame = cap.read()
+                if not ok:
                     break
-                paused = self._paused
-                seek = self._seek_frame
-                self._seek_frame = None
-                speed = self._speed
+                frame_idx += 1
 
-            if paused:
-                time.sleep(0.05)
-                continue
+                # Convertir BGR -> RGB -> QImage
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                h, w, ch = rgb.shape
+                img = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
 
-            if seek is not None and seek != frame_idx:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, seek)
-                frame_idx = seek
+                info = FrameInfo(
+                    frame_num=frame_idx,
+                    total_frames=self.total_frames,
+                    fps_video=self.fps,
+                    time_sec=frame_idx / self.fps if self.fps else 0.0,
+                    duration_sec=self.duration,
+                )
+                self.frame_ready.emit(img, info)
 
-            ok, frame = cap.read()
-            if not ok:
-                break
-            frame_idx += 1
-
-            # Convertir BGR -> RGB -> QImage
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            h, w, ch = rgb.shape
-            img = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
-
-            info = FrameInfo(
+                # Control de velocidad
+                target = 1.0 / (self.fps * max(speed, 0.05))
+                elapsed = time.perf_counter() - last_t
+                sleep_t = target - elapsed
+                if sleep_t > 0:
+                    # Dormir en intervalos cortos para responder a stop()
+                    slept = 0.0
+                    while slept < sleep_t:
+                        with self._lock:
+                            if not self._running:
+                                break
+                        step = min(0.02, sleep_t - slept)
+                        time.sleep(step)
+                        slept += step
+                    if not self._running:
+                        break
+                last_t = time.perf_counter()
+        except Exception as e:
+            self.error.emit(f"Error leyendo video: {e}")
+        finally:
+            cap.release()
+            with self._lock:
+                self._running = False
+            self.finished_info.emit(FrameInfo(
                 frame_num=frame_idx,
                 total_frames=self.total_frames,
                 fps_video=self.fps,
-                time_sec=frame_idx / self.fps if self.fps else 0.0,
+                time_sec=self.duration,
                 duration_sec=self.duration,
-            )
-            self.frame_ready.emit(img, info)
-
-            # Control de velocidad
-            target = 1.0 / (self.fps * max(speed, 0.05))
-            elapsed = time.perf_counter() - last_t
-            sleep_t = target - elapsed
-            if sleep_t > 0:
-                time.sleep(sleep_t)
-            last_t = time.perf_counter()
-
-        cap.release()
-        self.finished_info.emit(FrameInfo(
-            frame_num=frame_idx,
-            total_frames=self.total_frames,
-            fps_video=self.fps,
-            time_sec=self.duration,
-            duration_sec=self.duration,
-        ))
-        with self._lock:
-            self._running = False
+            ))
 
 
 class VideoPlayerWidget(QWidget):
@@ -310,7 +328,11 @@ class VideoPlayerWidget(QWidget):
     def stop(self) -> None:
         if self._thread:
             self._thread.stop()
-            self._thread.wait(2000)
+            # Esperar hasta 5s; si no termina, forzar como último recurso
+            if not self._thread.wait(5000):
+                print("[WARN] VideoReaderThread no se detuvo a tiempo; terminando forzosamente")
+                self._thread.terminate()
+                self._thread.wait(1000)
             self._thread = None
         self._set_play_icon(False)
         self.slider.setValue(0)

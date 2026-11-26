@@ -24,8 +24,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -38,7 +42,7 @@ from src.database.models_topology import TopologiaMapa, TopologiaNodo
 from src.ui.context import AppContext
 from src.ui.job_detail import JobDetailDialog
 from src.ui.theme import C
-from src.ui.widgets import Badge, Card, estado_badge
+from src.ui.widgets import Badge, Card, estado_badge, icon_button
 
 THUMB_DIR = "data/thumbnails"
 
@@ -152,11 +156,7 @@ class VideoCard(Card):
         lay.addLayout(row)
 
         # Acciones
-        b_del = QPushButton("Eliminar")
-        b_del.setObjectName("danger")
-        b_del.setFixedHeight(26)
-        b_del.setCursor(Qt.CursorShape.PointingHandCursor)
-        b_del.setToolTip("Eliminar este video del historial")
+        b_del = icon_button("trash", "Eliminar este video del historial")
         b_del.clicked.connect(lambda: self.delete_requested.emit(self.job_id))
         lay.addWidget(b_del)
 
@@ -213,108 +213,145 @@ class VideoCard(Card):
             return str(iso)[:10]
 
 
-class _VideoMapaCard(Card):
-    """Tarjeta elegante de un video dentro del análisis de un mapa."""
+class _CornerContainer(QWidget):
+    """Contenedor que mantiene un widget anclado en la esquina inferior derecha."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.scroll_area = None
+        self.corner_widget = None
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self._relayout()
+
+    def _relayout(self) -> None:
+        if self.scroll_area is not None:
+            self.scroll_area.setGeometry(self.rect())
+        if self.corner_widget is not None and self.corner_widget.isVisible():
+            m = 12
+            self.corner_widget.move(
+                self.width() - self.corner_widget.width() - m,
+                self.height() - self.corner_widget.height() - m)
+            self.corner_widget.raise_()
+
+
+class _VideoAnalisisBlock(Card):
+    """Bloque de un video del análisis de mapa: datos + reproductor."""
 
     open_requested = Signal(int)
 
     def __init__(self, d: dict, parent=None) -> None:
         super().__init__(parent)
         self.job_id = d["id"]
-        self.setFixedWidth(255)
-
+        self.setMaximumWidth(760)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred,
+                           QSizePolicy.Policy.Fixed)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(7)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(8)
 
-        # Miniatura con badge de zona superpuesto
-        thumb_wrap = QFrame()
-        thumb_wrap.setFixedSize(233, 124)
-        thumb_wrap.setStyleSheet(
-            f"background: #0A0B0E; border: 1px solid {C.BORDER};"
-            " border-radius: 8px;")
-        thumb_lay = QVBoxLayout(thumb_wrap)
-        thumb_lay.setContentsMargins(0, 0, 0, 0)
-        self.thumb = QLabel("Cargando...")
-        self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb.setStyleSheet(f"color: {C.TEXT_FAINT}; border: none;")
-        thumb_lay.addWidget(self.thumb)
-
-        zona = QLabel(f"◈ {d['nodo']}", thumb_wrap)
-        zona.setStyleSheet(
-            f"position: absolute; color: {C.ACCENT}; background: rgba(17,19,24,220);"
-            " font-size: 10px; font-weight: 700; padding: 2px 8px;"
-            " border-radius: 8px;")
-        zona.move(8, 8)
-        zona.raise_()
-        lay.addWidget(thumb_wrap)
-
-        # Nombre + estado
-        fila = QHBoxLayout()
+        # Encabezado
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
         self.lbl_nombre = QLabel(d["nombre"])
-        self.lbl_nombre.setStyleSheet("font-weight: 600; font-size: 12px;")
+        self.lbl_nombre.setStyleSheet("font-weight: 700; font-size: 13px;")
         self.lbl_nombre.setWordWrap(True)
-        self.lbl_nombre.setMaximumHeight(32)
-        fila.addWidget(self.lbl_nombre, 1)
-        fila.addWidget(estado_badge(d["estado"]))
-        lay.addLayout(fila)
+        hdr.addWidget(self.lbl_nombre, 1)
+        hdr.addWidget(estado_badge(d["estado"]))
+        b_det = QPushButton("Detalle completo →")
+        b_det.setObjectName("ghost")
+        b_det.setFixedHeight(26)
+        b_det.clicked.connect(lambda: self.open_requested.emit(self.job_id))
+        hdr.addWidget(b_det)
+        lay.addLayout(hdr)
 
         meta = QLabel(
-            f"{VideoCard._fmt_dur(d['duracion'])}  ·  "
-            f"{d['eventos'] if d['eventos'] is not None else '—'} eventos  ·  "
-            f"{d['maq'] if d['maq'] is not None else '—'} maq.")
+            f"◈ {d['nodo']}   ·   {VideoCard._fmt_dur(d['duracion'])}   ·   "
+            f"{d['eventos'] if d['eventos'] is not None else '—'} eventos   ·   "
+            f"{d['maq'] if d['maq'] is not None else '—'} maquinaria")
         meta.setObjectName("faint")
         meta.setStyleSheet("font-size: 11px;")
         lay.addWidget(meta)
 
-        b = QPushButton("Abrir análisis  →")
-        b.setObjectName("primary")
-        b.setFixedHeight(28)
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.clicked.connect(lambda: self.open_requested.emit(self.job_id))
-        lay.addWidget(b)
+        # Reproductor con alternancia anotado / original
+        from src.ui.video_player import VideoPlayerWidget
+        self.player = VideoPlayerWidget(self)
+        self.player.setMinimumHeight(300)
+        lay.addWidget(self.player, 1)
 
-        # Miniatura async
-        ruta = d.get("ruta") or ""
-        if ruta and os.path.exists(ruta):
-            sig = _ThumbSignals()
-            sig.ready.connect(self._on_thumb)
-            sig.failed.connect(lambda _jid: self.thumb.setText("Sin miniatura"))
-            QThreadPool.globalInstance().start(ThumbTask(self.job_id, ruta, sig))
-        else:
-            self.thumb.setText("Sin miniatura")
+        rutas = QHBoxLayout()
+        rutas.setSpacing(8)
+        self._ruta_anotado = d.get("salida") or ""
+        self._ruta_original = d.get("ruta") or ""
+        self._modo = "anotado"
+        b_an = QPushButton("Video anotado")
+        b_an.setObjectName("ghost")
+        b_an.setCheckable(True)
+        b_an.setChecked(True)
+        b_an.setFixedHeight(24)
+        b_an.clicked.connect(lambda: self._cargar_fuente("anotado", b_an, b_or))
+        rutas.addWidget(b_an)
+        b_or = QPushButton("Video original")
+        b_or.setObjectName("ghost")
+        b_or.setCheckable(True)
+        b_or.setFixedHeight(24)
+        b_or.clicked.connect(lambda: self._cargar_fuente("original", b_an, b_or))
+        rutas.addWidget(b_or)
+        rutas.addStretch(1)
+        self.lbl_fuente = QLabel("")
+        self.lbl_fuente.setObjectName("faint")
+        self.lbl_fuente.setStyleSheet("font-size: 11px;")
+        rutas.addWidget(self.lbl_fuente)
+        lay.addLayout(rutas)
 
-    def _on_thumb(self, job_id: int, path: str) -> None:
-        pm = QPixmap(path)
-        if not pm.isNull():
-            self.thumb.setPixmap(pm.scaled(
-                self.thumb.size(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            ))
+        self._cargar_fuente("anotado", b_an, b_or)
+
+    def _cargar_fuente(self, modo: str, b_an, b_or) -> None:
+        b_an.setChecked(modo == "anotado")
+        b_or.setChecked(modo == "original")
+        self._modo = modo
+        ruta = self._ruta_anotado if modo == "anotado" else self._ruta_original
+        if not ruta or not os.path.exists(ruta):
+            alt = self._ruta_original if modo == "anotado" else self._ruta_anotado
+            if alt and os.path.exists(alt):
+                ruta = alt
+            else:
+                self.player.screen.setText("Video no disponible")
+                self.lbl_fuente.setText("sin archivo")
+                return
+        self.player.load(ruta)
+        self.lbl_fuente.setText(os.path.basename(ruta))
 
 
 class _MapaDialog(QDialog):
-    """Diálogo elegante con todos los videos analizados de un mapa."""
+    """Análisis unificado del mapa: Resumen, Monitoreo y Análisis visual."""
 
     def __init__(self, ctx: AppContext, mapa_id: int, parent=None) -> None:
         super().__init__(parent)
         self.ctx = ctx
         self.mapa_id = mapa_id
         self._dialogs: list = []
+        self._jobs: list[dict] = []
+        self._job_ids: list[int] = []
         self.setWindowTitle("Análisis del mapa")
-        self.resize(980, 620)
-        self.setMinimumSize(720, 480)
+        self.resize(1240, 780)
+        self.setMinimumSize(900, 600)
         self.setStyleSheet(f"QDialog {{ background-color: {C.BG}; }}")
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(3000)
+        self._timer.timeout.connect(self._refrescar_monitoreo)
+
         self._build()
         self._cargar()
 
+    # ── Estructura ────────────────────────────────────────────────────────────
     def _build(self) -> None:
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
 
-        # Encabezado con sello de mapa
         hdr = QVBoxLayout()
         hdr.setSpacing(2)
         sello = QLabel("◈  ANÁLISIS TOPOLÓGICO")
@@ -330,19 +367,199 @@ class _MapaDialog(QDialog):
         hdr.addWidget(self.lbl_sub)
         lay.addLayout(hdr)
 
-        # Scroll con grid de tarjetas
-        self.scroll = QScrollArea()
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._tab_resumen(), "Resumen")
+        self.tabs.addTab(self._tab_monitoreo(), "Monitoreo")
+        self.tabs.addTab(self._tab_analisis(), "Análisis")
+        self.tabs.currentChanged.connect(self._on_tab_cambiada)
+        lay.addWidget(self.tabs, 1)
+
+    def _stat_card(self, titulo: str, valor: str, color: str) -> QFrame:
+        f = QFrame()
+        f.setObjectName("statcard")
+        f.setStyleSheet(
+            f"background-color: {C.PANEL};"
+            f" border: 1px solid {C.BORDER}; border-radius: 10px;")
+        vl = QVBoxLayout(f)
+        vl.setContentsMargins(14, 10, 14, 10)
+        vl.setSpacing(2)
+        tl = QLabel(titulo.upper())
+        tl.setStyleSheet(
+            f"color: {C.TEXT_FAINT}; font-size: 9px; font-weight: 800;"
+            " letter-spacing: 1px;")
+        vl.addWidget(tl)
+        vl_w = QLabel(valor)
+        vl_w.setStyleSheet(
+            f"color: {color}; font-size: 20px; font-weight: 800;")
+        vl.addWidget(vl_w)
+        return f
+
+    def _tab_resumen(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 8, 0, 0)
+        lay.setSpacing(12)
+
+        self.scroll_res = QScrollArea()
+        self.scroll_res.setWidgetResizable(True)
+        self.scroll_res.setFrameShape(QFrame.Shape.NoFrame)
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        il.setSpacing(12)
+
+        # Tarjetas de métricas agregadas
+        self.cards_row = QHBoxLayout()
+        self.cards_row.setSpacing(10)
+        il.addLayout(self.cards_row)
+
+        # Eventos IA consolidados
+        ev_card = Card()
+        ev_l = QVBoxLayout(ev_card)
+        ev_l.setContentsMargins(14, 12, 14, 12)
+        t = QLabel("EVENTOS INTELIGENTES DEL ANÁLISIS")
+        t.setStyleSheet(
+            f"color: {C.TEXT_DIM}; font-size: 10px; font-weight: 800;"
+            " letter-spacing: 1.5px;")
+        ev_l.addWidget(t)
+        self.tab_ev = QTableWidget(0, 5)
+        self.tab_ev.setHorizontalHeaderLabels(
+            ["Video", "Criticidad", "Evento", "Maquinaria", "Tiempo"])
+        self.tab_ev.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch)
+        self.tab_ev.verticalHeader().setVisible(False)
+        self.tab_ev.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.tab_ev.setAlternatingRowColors(True)
+        ev_l.addWidget(self.tab_ev, 1)
+        il.addWidget(ev_card, 1)
+
+        self.scroll_res.setWidget(inner)
+        lay.addWidget(self.scroll_res, 1)
+        return w
+
+    def _tab_monitoreo(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 8, 0, 0)
+        card = Card()
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 12, 14, 12)
+        t = QLabel("ESTADO DE LOS VIDEOS DEL ANÁLISIS")
+        t.setStyleSheet(
+            f"color: {C.TEXT_DIM}; font-size: 10px; font-weight: 800;"
+            " letter-spacing: 1.5px;")
+        cl.addWidget(t)
+        self.tab_mon = QTableWidget(0, 5)
+        self.tab_mon.setHorizontalHeaderLabels(
+            ["Video", "Zona", "Estado", "Progreso", "Detecciones"])
+        self.tab_mon.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch)
+        self.tab_mon.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.tab_mon.setColumnWidth(3, 120)
+        self.tab_mon.verticalHeader().setVisible(False)
+        self.tab_mon.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.tab_mon.setAlternatingRowColors(True)
+        cl.addWidget(self.tab_mon, 1)
+        lay.addWidget(card, 1)
+        return w
+
+    def _tab_analisis(self) -> QWidget:
+        w = QWidget()
+        root = QVBoxLayout(w)
+        root.setContentsMargins(0, 8, 0, 0)
+        root.setSpacing(8)
+
+        # Barra superior: título + toggle del mapa
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        t = QLabel("VIDEOS DEL ANÁLISIS")
+        t.setStyleSheet(
+            f"color: {C.TEXT_DIM}; font-size: 10px; font-weight: 800;"
+            " letter-spacing: 1.5px;")
+        top.addWidget(t)
+        top.addStretch(1)
+        self.btn_mapa_vis = QPushButton("▦ Mapa")
+        self.btn_mapa_vis.setCheckable(True)
+        self.btn_mapa_vis.setChecked(True)
+        self.btn_mapa_vis.setFixedHeight(26)
+        self.btn_mapa_vis.toggled.connect(self._toggle_mapa_flotante)
+        top.addWidget(self.btn_mapa_vis)
+        root.addLayout(top)
+
+        # Contenedor: scroll de videos + mapa flotante en esquina
+        self._analisis_cont = _CornerContainer()
+        root.addWidget(self._analisis_cont, 1)
+
+        self.scroll = QScrollArea(self._analisis_cont)
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.grid_widget = QWidget()
-        self.grid_layout = QGridLayout(self.grid_widget)
-        self.grid_layout.setSpacing(14)
-        self.grid_layout.setAlignment(
-            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.scroll.setWidget(self.grid_widget)
-        lay.addWidget(self.scroll, 1)
+        self.videos_widget = QWidget()
+        self.videos_grid = QGridLayout(self.videos_widget)
+        self.videos_grid.setSpacing(14)
+        self.videos_grid.setAlignment(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        self.videos_grid.setContentsMargins(4, 4, 4, 4)
+        self.scroll.setWidget(self.videos_widget)
+        self.scroll.setGeometry(0, 0, 10, 10)
+        self._analisis_cont.scroll_area = self.scroll
 
+        # ── Mapa flotante (esquina inferior derecha) ──
+        self._map_frame = QFrame(self._analisis_cont)
+        self._map_frame.setFixedSize(400, 290)
+        self._map_frame.setStyleSheet(
+            f"background-color: rgba(25,29,36,245);"
+            f" border: 1px solid {C.ACCENT_DIM}; border-radius: 12px;")
+        ml = QVBoxLayout(self._map_frame)
+        ml.setContentsMargins(10, 8, 10, 10)
+        ml.setSpacing(5)
+
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.btn_play = QPushButton("▶")
+        self.btn_play.setFixedSize(28, 26)
+        self.btn_play.setEnabled(False)
+        self.btn_play.setToolTip("Reproducir análisis en vivo")
+        self.btn_play.clicked.connect(self._toggle_anim)
+        bar.addWidget(self.btn_play)
+        self.lbl_tiempo = QLabel("")
+        self.lbl_tiempo.setObjectName("dim")
+        self.lbl_tiempo.setStyleSheet("font-size: 10px;")
+        bar.addWidget(self.lbl_tiempo, 1)
+        hint = QLabel("◉ MAPA EN VIVO")
+        hint.setStyleSheet(
+            f"color: {C.ACCENT}; font-size: 9px; font-weight: 800;"
+            " letter-spacing: 1px;")
+        bar.addWidget(hint)
+        ml.addLayout(bar)
+
+        from src.ui.pages.topology import TopoScene, TopoView
+        self._scene = TopoScene()
+        self._view = TopoView(self._scene)
+        ml.addWidget(self._view, 1)
+        self._anim = None
+        self._anim_zonas: list = []
+        self._map_frame.raise_()
+        self._analisis_cont.corner_widget = self._map_frame
+        return w
+
+    def _toggle_mapa_flotante(self, visible: bool) -> None:
+        self._map_frame.setVisible(visible)
+        self._analisis_cont._relayout()
+
+    def _on_tab_cambiada(self, idx: int) -> None:
+        # Al entrar a Análisis, el mapa arranca en vivo si hay datos
+        if idx == 2 and getattr(self, "_anim", None) is not None \
+                and self._anim_zonas and not self._anim.is_running():
+            self._anim.sync_to(0.0)
+            self._anim.iniciar()
+            self.btn_play.setText("■")
+
+    # ── Carga de datos ────────────────────────────────────────────────────────
     def _cargar(self) -> None:
+        from src.database.db_topology import RepositorioTopologia
+        from src.database.models_dispatch import (
+            EventoInteligente, VisitaZona,
+        )
+
         try:
             with get_session() as s:
                 mapa = s.get(TopologiaMapa, self.mapa_id)
@@ -354,34 +571,307 @@ class _MapaDialog(QDialog):
                     .order_by(VideoJob.id.asc())
                     .all()
                 ) if ids else []
-                datos = [{
+                self._job_ids = [j.id for j in jobs]
+
+                root = os.path.abspath(os.path.join(
+                    os.path.dirname(__file__), "..", "..", ".."))
+
+                def _abs(p):
+                    if not p:
+                        return ""
+                    return p if os.path.isabs(p) else os.path.join(root, p)
+
+                self._jobs = [{
                     "id": j.id, "nombre": j.nombre_original,
                     "estado": j.estado, "duracion": j.duracion_seg,
                     "eventos": j.total_eventos, "maq": j.total_unicos,
-                    "nodo": nodos.get(j.nodo_id).nombre if j.nodo_id in nodos else "—",
-                    "ruta": j.ruta_original,
+                    "nodo": nodos.get(j.nodo_id).nombre
+                    if j.nodo_id in nodos else "—",
+                    "ruta": _abs(j.ruta_original),
+                    "salida": _abs(j.ruta_salida),
+                    "nodo_id": j.nodo_id,
                 } for j in jobs]
                 nombre_mapa = mapa.nombre if mapa else f"#{self.mapa_id}"
+
+                grafo = RepositorioTopologia(s).cargar_grafo(self.mapa_id)
+                self._cargar_mapa(s, grafo, jobs)
+
+                # Métricas agregadas para el resumen
+                jids = self._job_ids
+                if jids:
+                    total_ev = s.query(EventoInteligente).filter(
+                        EventoInteligente.job_id.in_(jids)).count()
+                    visitas = s.query(VisitaZona).filter(
+                        VisitaZona.job_id.in_(jids)).count()
+                    equipos = s.query(VisitaZona.maquina_id).filter(
+                        VisitaZona.job_id.in_(jids)).distinct().count()
+                    prom = s.query(VisitaZona.duracion_seg).filter(
+                        VisitaZona.job_id.in_(jids)).all()
+                    prom_seg = (sum(p[0] for p in prom) / len(prom)
+                                if prom else 0)
+                    crit = {}
+                    for e in s.query(EventoInteligente).filter(
+                            EventoInteligente.job_id.in_(jids)).all():
+                        crit[e.criticidad] = crit.get(e.criticidad, 0) + 1
+                    eventos = [{
+                        "job_id": e.job_id, "criticidad": e.criticidad,
+                        "titulo": e.titulo, "maquina": e.maquina,
+                        "ts_inicio": e.ts_inicio, "timestamp_txt": e.timestamp_txt,
+                    } for e in s.query(EventoInteligente).filter(
+                        EventoInteligente.job_id.in_(jids)
+                    ).order_by(EventoInteligente.ts_inicio.asc()).all()]
+                else:
+                    total_ev = visitas = equipos = 0
+                    prom_seg = 0
+                    crit = {}
+                    eventos = []
         except Exception as e:
             QMessageBox.warning(self, "Error", f"No se pudo cargar:\n{e}")
             return
 
         self.lbl_titulo.setText(nombre_mapa)
-        total_ev = sum(d["eventos"] or 0 for d in datos)
+        total_det = sum(d["eventos"] or 0 for d in self._jobs)
         self.lbl_sub.setText(
-            f"{len(datos)} video(s) analizados en {len(ids)} zona(s)  ·  "
-            f"{total_ev} eventos en total")
+            f"{len(self._jobs)} video(s) analizados en {len(ids)} zona(s)  ·  "
+            f"{total_det} eventos de detección  ·  {total_ev} eventos IA")
 
-        while self.grid_layout.count():
-            it = self.grid_layout.takeAt(0)
+        self._llenar_resumen(ids, total_ev, visitas, equipos, prom_seg, crit,
+                             eventos)
+        self._refrescar_monitoreo()
+        self._timer.start()
+
+        # Bloques de video en la pestaña Análisis (columnas responsivas)
+        while self.videos_grid.count():
+            it = self.videos_grid.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        n = len(self._jobs)
+        cols = 1 if n <= 1 else 2
+        ancho = max(360, (self._analisis_cont.width() - 60) // cols - 20)
+        for i, d in enumerate(self._jobs):
+            bloque = _VideoAnalisisBlock(d, self.videos_widget)
+            bloque.setMaximumWidth(ancho)
+            bloque.open_requested.connect(self._abrir)
+            self.videos_grid.addWidget(bloque, i // cols, i % cols)
+        self.videos_grid.setColumnStretch(0, 1)
+        if cols > 1:
+            self.videos_grid.setColumnStretch(1, 1)
+        self._analisis_cont._relayout()
+
+    def _llenar_resumen(self, ids, total_ev, visitas, equipos, prom_seg,
+                        crit, eventos) -> None:
+        # Limpiar tarjetas previas
+        while self.cards_row.count():
+            it = self.cards_row.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
 
-        cols = max(1, self.scroll.viewport().width() // 285)
-        for i, d in enumerate(datos):
-            card = _VideoMapaCard(d, self.grid_widget)
-            card.open_requested.connect(self._abrir)
-            self.grid_layout.addWidget(card, i // cols, i % cols)
+        def _fmt_seg(s):
+            s = int(s or 0)
+            return f"{s//60}m {s%60:02d}s" if s < 3600 else \
+                f"{s//3600}h {s%3600//60:02d}m"
+
+        stats = [
+            ("Videos analizados", str(len(self._jobs)), C.ACCENT),
+            ("Zonas", str(len(ids)), C.INFO),
+            ("Eventos IA", str(total_ev), C.MEDIUM),
+            ("Visitas de equipos", str(visitas), C.OK),
+            ("Equipos distintos", str(equipos), C.INFO),
+            ("Estadía promedio", _fmt_seg(prom_seg), C.HIGH),
+        ]
+        for titulo, valor, color in stats:
+            self.cards_row.addWidget(self._stat_card(titulo, valor, color))
+        self.cards_row.addStretch(1)
+
+        nombre_por_id = {j["id"]: j["nombre"] for j in self._jobs}
+        self.tab_ev.setRowCount(len(eventos))
+        for i, e in enumerate(eventos):
+            vals = [
+                nombre_por_id.get(e["job_id"], f"#{e['job_id']}"),
+                e["criticidad"],
+                e["titulo"],
+                e["maquina"] or "—",
+                e["timestamp_txt"] or _fmt_seg(e["ts_inicio"]),
+            ]
+            for j, v in enumerate(vals):
+                it = QTableWidgetItem(str(v))
+                if j == 1:
+                    col = {"CRITICO": C.CRITICAL, "ALTO": C.HIGH,
+                           "MEDIO": C.MEDIUM}.get(e["criticidad"], C.INFO)
+                    from PySide6.QtGui import QColor
+                    it.setForeground(QColor(col))
+                self.tab_ev.setItem(i, j, it)
+
+    # ── Monitoreo en vivo ─────────────────────────────────────────────────────
+    def _refrescar_monitoreo(self) -> None:
+        try:
+            jobs = self.ctx.gestor.listar_jobs() or []
+        except Exception:
+            return
+        por_id = {j["id"]: j for j in jobs if j["id"] in self._job_ids}
+        self.tab_mon.setRowCount(len(self._job_ids))
+        activos = False
+        for i, jid in enumerate(self._job_ids):
+            j = por_id.get(jid) or {}
+            base = next((d for d in self._jobs if d["id"] == jid), {})
+            estado = j.get("estado") or base.get("estado") or "—"
+            prog = j.get("progreso") or 0
+            det = j.get("total_detecciones")
+            if det is None:
+                det = base.get("eventos")
+            if estado in ("pendiente", "procesando", "generando_video"):
+                activos = True
+
+            self.tab_mon.setItem(i, 0, QTableWidgetItem(
+                base.get("nombre") or j.get("nombre") or f"#{jid}"))
+            self.tab_mon.setItem(i, 1, QTableWidgetItem(base.get("nodo") or "—"))
+            badge = estado_badge(estado)
+            badge.setFixedWidth(110)
+            wrap = QWidget()
+            hl = QHBoxLayout(wrap)
+            hl.setContentsMargins(4, 0, 4, 0)
+            hl.addWidget(badge)
+            self.tab_mon.setCellWidget(i, 2, wrap)
+
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            bar.setValue(int(prog))
+            bar.setTextVisible(True)
+            bar.setFormat(f"{int(prog)}%")
+            bar.setFixedHeight(18)
+            self.tab_mon.setCellWidget(i, 3, bar)
+
+            self.tab_mon.setItem(i, 4, QTableWidgetItem(
+                str(det) if det is not None else "—"))
+        if not activos:
+            self._timer.stop()
+
+    # ── Mapa con conexiones y animación de toda la flota ─────────────────────
+    def _cargar_mapa(self, s, grafo: dict, jobs: list) -> None:
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QGraphicsItem
+        from src.ui.pages.topology import AristaItem, NodoItem
+        from src.ui.topo_animation import MapAnimator
+
+        scene = self._scene
+        tiene_fondo = bool(grafo.get("fondo"))
+        if tiene_fondo:
+            scene.set_fondo(grafo["fondo"])
+        else:
+            scene.setSceneRect(QRectF(-2000, -2000, 4000, 4000))
+
+        items: dict = {}
+        nodos_grafo = grafo.get("nodos", {})
+        iterable = (nodos_grafo.items() if isinstance(nodos_grafo, dict)
+                    else enumerate(nodos_grafo))
+        for nid, nd in iterable:
+            it = NodoItem(dict(nd))
+            it.setPos(float(nd.get("x", 0)), float(nd.get("y", 0)))
+            it.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
+            it.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
+            it.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            scene.addItem(it)
+            scene.nodos[id(it)] = it
+            items[nd.get("id")] = it
+
+        for ad in grafo.get("aristas", []):
+            o = items.get(ad.get("origen"))
+            d = items.get(ad.get("destino"))
+            if o and d:
+                scene.addItem(AristaItem(o, d, ad))
+
+        # Trayectorias de cada video, reproducidas en secuencia
+        zonas: dict[int, list] = {}
+        offset = 0.0
+        for j in jobs:
+            tracks = self._tracks_job(s, j, offset)
+            if j.nodo_id in items and tracks:
+                zonas.setdefault(j.nodo_id, []).extend(tracks)
+            offset += max(float(j.duracion_seg or 0), 15.0)
+
+        # Sin fondo: ajustar el lienzo al área real de las zonas
+        if not tiene_fondo and items:
+            rect = scene.itemsBoundingRect().adjusted(-140, -140, 140, 140)
+            scene.setSceneRect(rect)
+
+        self._anim_zonas = [(items[nid], ts) for nid, ts in zonas.items()]
+        self._anim = MapAnimator(scene, self._anim_zonas, parent=self)
+        self._anim.progreso.connect(self._on_progreso)
+        self._anim.finished.connect(self._on_finished)
+
+        self._view.resetTransform()
+        self._view.fitInView(
+            scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+        if self._anim_zonas:
+            self.btn_play.setEnabled(True)
+            total = sum(len(t.samples) for _, ts in self._anim_zonas for t in ts)
+            self.lbl_tiempo.setText(f"{total} muestras de trayecto")
+            self._anim.sync_to(0.0)
+        else:
+            self.lbl_tiempo.setText("Sin datos de movimiento")
+
+    def _tracks_job(self, s, job: VideoJob, offset: float) -> list:
+        """Trayectorias reales del job o sintéticas desde sus eventos."""
+        from src.database.models import Evento
+        from src.database.models_dispatch import TrayectoriaPunto
+        from src.ui.topo_animation import (
+            sintetizar_tracks, tracks_desde_puntos,
+        )
+
+        puntos = (
+            s.query(TrayectoriaPunto)
+            .filter(TrayectoriaPunto.job_id == job.id)
+            .order_by(TrayectoriaPunto.frame.asc())
+            .all()
+        )
+        if puntos:
+            datos = [
+                {"maquina_id": p.maquina_id, "tipo_maquina": p.tipo_maquina,
+                 "frame": p.frame, "ts": p.ts, "x": p.x, "y": p.y}
+                for p in puntos
+            ]
+            return tracks_desde_puntos(
+                datos, offset=offset, job_tag=f"j{job.id}")
+
+        eventos = (
+            s.query(Evento)
+            .filter(Evento.job_id == job.id,
+                    Evento.tipo_evento_ciclo.in_(["aparicion", "desaparicion"]))
+            .order_by(Evento.numero_fotograma.asc())
+            .all()
+        )
+        datos = [
+            {"tipo_maquina": e.tipo_maquina,
+             "numero_fotograma": e.numero_fotograma,
+             "tipo_evento_ciclo": e.tipo_evento_ciclo}
+            for e in eventos
+        ]
+        fps = float(getattr(job, "fps_video", 0) or 30.0) or 30.0
+        return sintetizar_tracks(datos, fps=fps, offset=offset,
+                                 job_tag=f"j{job.id}")
+
+    # ── Animación ─────────────────────────────────────────────────────────────
+    def _toggle_anim(self) -> None:
+        if self._anim is None:
+            return
+        if self._anim.is_running():
+            self._anim.detener()
+            self.btn_play.setText("▶")
+            self.lbl_tiempo.setText("")
+        else:
+            self._anim.iniciar()
+            self.btn_play.setText("■")
+
+    def _on_progreso(self, t: float, dur: float) -> None:
+        m, s = divmod(int(t), 60)
+        dm, ds = divmod(int(dur), 60)
+        self.lbl_tiempo.setText(f"{m:02d}:{s:02d} / {dm:02d}:{ds:02d}")
+
+    def _on_finished(self) -> None:
+        self.btn_play.setText("▶")
+        total = sum(len(t.samples) for _, ts in self._anim_zonas for t in ts)
+        self.lbl_tiempo.setText(f"{total} muestras")
 
     def _abrir(self, job_id: int) -> None:
         dlg = JobDetailDialog(job_id, self.ctx, self)
@@ -390,6 +880,20 @@ class _MapaDialog(QDialog):
         dlg.show()
         dlg.raise_()
         dlg.activateWindow()
+
+    def closeEvent(self, e) -> None:  # noqa: N802
+        self._timer.stop()
+        if getattr(self, "_anim", None) is not None:
+            self._anim.detener()
+        # Detener todos los reproductores de video de los bloques
+        for i in range(self.videos_grid.count()):
+            w = self.videos_grid.itemAt(i).widget()
+            if w is not None and hasattr(w, "player"):
+                try:
+                    w.player.stop()
+                except Exception:
+                    pass
+        super().closeEvent(e)
 
 
 class MapaCard(Card):
@@ -718,9 +1222,7 @@ class HistoryPage(QWidget):
             aw = QWidget()
             al = QHBoxLayout(aw)
             al.setContentsMargins(4, 2, 4, 2)
-            b_del = QPushButton("Eliminar")
-            b_del.setObjectName("danger")
-            b_del.setFixedHeight(26)
+            b_del = icon_button("trash", "Eliminar análisis")
             b_del.clicked.connect(lambda _c, jid=d["id"]: self._eliminar_job(jid))
             al.addWidget(b_del)
             self.list_widget.setCellWidget(i, 7, aw)

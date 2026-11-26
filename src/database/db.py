@@ -515,6 +515,16 @@ class RepositorioDispatch:
     def obtener_reporte(self, reporte_id: int) -> Reporte | None:
         return self.session.get(Reporte, reporte_id)
 
+    def eliminar_reporte(self, reporte_id: int) -> str | None:
+        """Elimina un reporte de la DB. Retorna la ruta del archivo (si la tenía)."""
+        rep = self.session.get(Reporte, reporte_id)
+        if rep is None:
+            return None
+        ruta = rep.ruta_archivo
+        self.session.delete(rep)
+        self.session.flush()
+        return ruta
+
 
 # ── Repositorio de Trayectorias (animación sobre el mapa topológico) ──────────
 
