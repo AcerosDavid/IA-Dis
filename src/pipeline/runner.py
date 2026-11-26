@@ -33,6 +33,7 @@ from src.core.geometry import GestorGeofencing, dibujar_zonas
 from src.database.db import (
     RepositorioCiclos,
     RepositorioEventos,
+    RepositorioTrayectorias,
     RepositorioZonas,
     get_session,
     migrate,
@@ -46,6 +47,8 @@ from src.pipeline.presencia import GestorPresencia, calcular_timestamp
 class OpcionesAnalisis:
     """Opciones que el usuario configura en la interfaz."""
     guardar_db:       bool = True
+    # Job de analisis batch al que pertenecen los eventos (None = analisis suelto).
+    job_id:           int | None = None
     usar_ocr:         bool = False
     usar_clasificador: bool = False
     track_skip:       int  = 3
@@ -90,6 +93,8 @@ class EventoUI:
     track_id:  int | str
     confianza: float | None = None
     zona:      str | None = None
+    frame:     int | None = None
+    bbox:      tuple[float, float, float, float] | None = None
 
 
 # ── Repositorios nulos (cuando el usuario no quiere guardar en BD) ────────────
@@ -104,10 +109,23 @@ class _RepoCiclosNulo:
         return None
 
 
+class _RepoEventosConJob:
+    """Envuelve el repositorio e inyecta el job_id en cada evento insertado."""
+
+    def __init__(self, repo: RepositorioEventos, job_id: int) -> None:
+        self._repo = repo
+        self._job_id = job_id
+
+    def insertar(self, evento: dict) -> None:
+        datos = dict(evento)
+        datos["job_id"] = self._job_id
+        self._repo.insertar(datos)
+
+
 # ── Parseo de mensajes de presencia ──────────────────────────────────────────
 
 _RE_APARICION = re.compile(
-    r"\[APARICION\]\s+id=(\d+)\s*\|\s*maquina=(\w+).*?conf=([\d.]+)"
+    r"\[APARICION\]\s+id=(\d+)\s*\|\s*maquina=(\w+).*?frame=(\d+).*?conf=([\d.]+)"
 )
 _RE_DESAPARICION = re.compile(
     r"\[DESAPARICION\]\s+id=(\d+)\s*\|\s*maquina=(\w+)"
@@ -123,7 +141,7 @@ def _evento_desde_mensaje(msg: str, timestamp: str) -> EventoUI | None:
     if m:
         return EventoUI(
             timestamp=timestamp, tipo="APARICION", maquina=m.group(2),
-            track_id=int(m.group(1)), confianza=float(m.group(3)),
+            track_id=int(m.group(1)), frame=int(m.group(3)), confianza=float(m.group(4)),
         )
     m = _RE_DESAPARICION.search(msg)
     if m:
@@ -246,7 +264,9 @@ class Procesador(threading.Thread):
             )
             with get_session() as session:
                 if self.opciones.guardar_db:
-                    repo        = RepositorioEventos(session)
+                    repo = RepositorioEventos(session)
+                    if self.opciones.job_id is not None:
+                        repo = _RepoEventosConJob(repo, self.opciones.job_id)
                     repo_ciclos = RepositorioCiclos(session)
                 else:
                     repo        = _RepoEventosNulo()
@@ -315,6 +335,18 @@ class Procesador(threading.Thread):
         t_fps      = time.perf_counter()
         frames_fps = 0
 
+        # ── Trayectorias para la animación del mapa topológico ──────────────
+        repo_tray = None
+        job_id_tray = None
+        puntos_tray: list[dict] = []
+        if (
+            self.opciones.guardar_db
+            and self.opciones.job_id is not None
+            and session is not None
+        ):
+            repo_tray = RepositorioTrayectorias(session)
+            job_id_tray = self.opciones.job_id
+
         # ── Hilo writer: escribe frames a disco sin bloquear la inferencia ───
         _cola_writer: queue.Queue = queue.Queue(maxsize=16)
         _writer_listo = threading.Event()
@@ -371,6 +403,32 @@ class Procesador(threading.Thread):
                         self.estado.ciclos += 1
 
                 activos = gestor.activos_para_dibujar()
+
+                if repo_tray is not None and (frame_idx // paso) % 2 == 0:
+                    alto, ancho = frame.shape[:2]
+                    for det in activos:
+                        try:
+                            x1, y1, x2, y2 = det["bbox"]
+                            if ancho <= 0 or alto <= 0:
+                                continue
+                            puntos_tray.append({
+                                "job_id": job_id_tray,
+                                "maquina_id": str(det["maquina_id"]),
+                                "tipo_maquina": str(det.get("tipo_maquina", "maquina")),
+                                "track_id": int(det.get("track_id") or 0),
+                                "frame": int(frame_idx),
+                                "ts": float(frame_idx / fps_video) if fps_video else 0.0,
+                                "x": max(0.0, min(1.0, ((x1 + x2) / 2.0) / ancho)),
+                                "y": max(0.0, min(1.0, ((y1 + y2) / 2.0) / alto)),
+                            })
+                        except Exception:
+                            continue
+                    if len(puntos_tray) >= 800:
+                        try:
+                            repo_tray.insertar_muchos(puntos_tray)
+                        except Exception as e:
+                            print(f"[PROCESADOR] No se pudieron guardar trayectorias: {e}")
+                        puntos_tray.clear()
 
                 if activos:
                     self._clasificar(frame, activos, detector, clasificador, clf_lstm, frame_idx)
@@ -450,6 +508,13 @@ class Procesador(threading.Thread):
                 self.estado.eventos += 1
         except Exception as e:
             print(f"[PROCESADOR] No se pudo cerrar presencia: {e}")
+
+        if repo_tray is not None and puntos_tray:
+            try:
+                repo_tray.insertar_muchos(puntos_tray)
+            except Exception as e:
+                print(f"[PROCESADOR] No se pudieron guardar trayectorias: {e}")
+            puntos_tray.clear()
 
         # Esperar a que el hilo writer termine de escribir todos los frames
         if writer is not None:

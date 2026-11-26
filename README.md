@@ -9,12 +9,60 @@ maquinaria minera (camiones, excavadoras y palas) usando YOLO + tracker. Los
 eventos de aparición/desaparición y los ciclos se guardan en una base de datos
 local SQLite.
 
-La interfaz está hecha con **Tkinter** y no expone API ni endpoints: todo corre
-en el equipo del usuario.
+La interfaz de escritorio está hecha con **PySide6 (Qt6)** y no expone API ni
+endpoints: todo corre en el equipo del usuario.
 
 ---
 
-## Requisitos
+## Descargar e instalar (Windows)
+
+En la página de **Releases** del repositorio hay dos opciones:
+
+1. **Instalador** (`MiningDispatch-Setup.exe`) — recomendado.
+   - Se instala por usuario en `%LOCALAPPDATA%\MiningDispatch` (no requiere
+     permisos de administrador).
+   - Crea accesos directos en el menú Inicio y, opcionalmente, en el escritorio.
+   - Incluye un desinstalador. Tus datos en `data\` se conservan.
+2. **ZIP portable** (`MiningDispatch-Windows.zip`).
+   - Descomprime donde quieras y ejecuta `MiningDispatch.exe`.
+   - La carpeta debe poder escribirse (la base de datos y los videos se guardan
+     en `data\`).
+
+La primera vez, Windows SmartScreen puede advertir que el ejecutable no está
+firmado. Pulsa **Más información → Ejecutar de todas formas**. La aplicación no
+necesita Python instalado: lleva todas sus dependencias.
+
+---
+
+## Compilar el ejecutable (mantenedor)
+
+Requisitos: Windows 10/11, Python 3.11+ y los modelos en `models/`.
+
+```powershell
+# Instala dependencias de compilacion en el .venv
+.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+
+# Compila el .exe, el ZIP portable y (si esta instalado) el instalador
+.\build_windows.ps1 -Clean -Version 1.0.0
+```
+
+Resultados en `dist/`:
+
+- `MiningDispatch\` — aplicación completa lista para ejecutar.
+- `MiningDispatch-Windows.zip` — versión portable.
+- `MiningDispatch-Setup.exe` — instalador (requiere
+  [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
+
+Para publicarlo en GitHub, crea un tag `v1.0.0` y súbelo: el workflow
+`.github/workflows/build-windows.yml` compila y adjunta los artefactos al
+Release. Como los modelos no están versionados en Git, el workflow los descarga
+del Release indicado en la variable del repositorio `MODELS_RELEASE_TAG` (debe
+contener `best_2.pt` y `best_2.onnx`). También puedes compilar localmente y
+subir el instalador/ZIP manualmente al Release.
+
+---
+
+## Requisitos (ejecutar desde el código)
 
 - Python 3.11+
 - pip
@@ -48,10 +96,10 @@ cp .env.example .env
 | `VIDEO_PATH` | Video sugerido al abrir | vacío |
 | `CAMERA_SOURCE` | Índice de webcam o URL RTSP | `0` |
 | `CONFIDENCE_THRESHOLD` | Umbral de confianza | `0.5` |
-| `TRACK_SKIP` | Procesar 1 de cada N frames | `3` |
-| `TRACK_IMGSZ` | Resolución de inferencia | `320` |
+| `TRACK_SKIP` | Procesar 1 de cada N frames | `5` |
+| `TRACK_IMGSZ` | Resolución de inferencia | `256` |
 | `FRAMES_AUSENCIA` | Frames sin ver un track | `90` |
-| `FORZAR_CPU` | Ignorar GPU y usar CPU | `false` |
+| `FORZAR_CPU` | Ignorar GPU y usar CPU | `true` |
 | `OCR_HABILITADO` | Leer números de flota | `false` |
 | `CLASIFICADOR_HABILITADO` | Clasificar estado operativo | `false` |
 
@@ -63,12 +111,18 @@ cp .env.example .env
 python app.py
 ```
 
-1. Pulsa **Abrir video...** o **Usar cámara**.
-2. Ajusta las opciones (guardar en BD, OCR, clasificador, frames a saltar).
-3. Pulsa **Iniciar**.
-4. Observa el video anotado, las estadísticas y la tabla de eventos.
-5. **Pausar** / **Detener** controlan el análisis.
-6. **Ver eventos guardados en BD** carga el historial local.
+La aplicación se organiza en módulos accesibles desde la barra lateral:
+
+1. **Dashboard** — KPIs, gráficos de detecciones/criticidad y actividad reciente.
+2. **Mapa topológico** — editor de zonas de grabación y conexiones sobre un
+   plano de mina; cada zona agrupa sus videos.
+3. **Analizar videos** — analiza videos sueltos o todos los videos de un mapa
+   (cola con progreso, cancelar/eliminar, detalle por doble clic).
+4. **Historial** — biblioteca de videos analizados en vista de cuadrícula o lista.
+5. **Reportes** — genera y abre PDF por video, zona o periodo.
+6. **Eventos** — eventos inteligentes por criticidad; doble clic abre el video
+   en el instante exacto.
+7. **Configuración** — parámetros del pipeline persistidos en `.env`.
 
 Los eventos se almacenan en `data/eventos.db` (SQLite).
 
@@ -154,7 +208,9 @@ IA-Dis/
 │   │   ├── presencia.py       # Apariciones/desapariciones
 │   │   └── runner.py          # Motor de análisis en hilo de fondo
 │   └── ui/
-│       └── app.py             # Interfaz Tkinter
+│       ├── app.py             # Arranque Qt
+│       ├── main_window.py     # Ventana principal (sidebar + páginas)
+│       └── pages/             # Dashboard, topología, analizador, etc.
 ├── scripts/
 │   ├── training/              # Entrenamiento de modelos
 │   ├── datasets/              # Extracción y etiquetado

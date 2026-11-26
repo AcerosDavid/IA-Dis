@@ -18,10 +18,16 @@ import os
 from contextlib import contextmanager
 from typing import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.database.models import Base, Ciclo, Evento, VideoJob, ZonaDB
+from src.database.models_dispatch import (  # noqa: F401
+    EventoInteligente,
+    Reporte,
+    TrayectoriaPunto,
+    VisitaZona,
+)
 from src.database.models_topology import (
     NodoCamara,
     TopologiaArista,
@@ -86,10 +92,55 @@ def get_engine():
     return _engine
 
 
+def _asegurar_columna_job_id() -> None:
+    """Agrega eventos.job_id a bases SQLite creadas con versiones anteriores."""
+    if _engine.dialect.name != "sqlite":
+        return
+    columnas = {c["name"] for c in inspect(_engine).get_columns("eventos")}
+    if "job_id" not in columnas:
+        try:
+            with _engine.begin() as conn:
+                conn.execute(text(
+                    "ALTER TABLE eventos ADD COLUMN job_id INTEGER "
+                    "REFERENCES video_jobs(id)"
+                ))
+        except Exception as e:
+            # Otro hilo pudo aplicar la migracion al mismo tiempo.
+            if "job_id" not in {
+                c["name"] for c in inspect(_engine).get_columns("eventos")
+            }:
+                print(f"[DB MIGRACION] No se pudo agregar eventos.job_id: {e}")
+    with _engine.begin() as conn:
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_eventos_job_id ON eventos (job_id)"
+        ))
+
+
+def _asegurar_columnas_video_jobs() -> None:
+    """Agrega columnas nuevas a video_jobs en bases SQLite antiguas."""
+    if _engine.dialect.name != "sqlite":
+        return
+    columnas = {c["name"] for c in inspect(_engine).get_columns("video_jobs")}
+    nuevas = {
+        "nodo_id":         "INTEGER REFERENCES topologia_nodos(id)",
+        "descripcion":     "TEXT",
+        "fecha_grabacion": "TEXT",
+    }
+    with _engine.begin() as conn:
+        for col, ddl in nuevas.items():
+            if col not in columnas:
+                try:
+                    conn.execute(text(f"ALTER TABLE video_jobs ADD COLUMN {col} {ddl}"))
+                except Exception as e:
+                    print(f"[DB MIGRACION] No se pudo agregar video_jobs.{col}: {e}")
+
+
 def migrate() -> None:
-    """Crea todas las tablas que no existan."""
+    """Crea todas las tablas que no existan y aplica migraciones ligeras."""
     _init()
     Base.metadata.create_all(_engine)
+    _asegurar_columna_job_id()
+    _asegurar_columnas_video_jobs()
 
 
 @contextmanager
@@ -123,31 +174,36 @@ class RepositorioEventos:
         except Exception as e:
             print(f"[DB ERROR] No se pudo insertar evento: {evento} | {e}")
 
-    def obtener_todos(self) -> list[Evento]:
-        """Retorna todos los eventos ordenados por numero de fotograma ASC."""
-        return (
-            self.session.query(Evento)
-            .order_by(Evento.numero_fotograma.asc())
-            .all()
-        )
+    def obtener_todos(self, job_id: int | None = None) -> list[Evento]:
+        """Retorna eventos ordenados por numero de fotograma ASC.
 
-    def obtener_recientes(self, limite: int = 200) -> list[Evento]:
+        Si se indica `job_id`, solo devuelve los eventos de ese trabajo.
+        """
+        q = self.session.query(Evento)
+        if job_id is not None:
+            q = q.filter(Evento.job_id == job_id)
+        return q.order_by(Evento.numero_fotograma.asc()).all()
+
+    def obtener_recientes(
+        self, limite: int = 200, job_id: int | None = None,
+    ) -> list[Evento]:
         """Retorna los ultimos eventos registrados (mas recientes primero)."""
-        return (
-            self.session.query(Evento)
-            .order_by(Evento.id.desc())
-            .limit(limite)
-            .all()
-        )
+        q = self.session.query(Evento)
+        if job_id is not None:
+            q = q.filter(Evento.job_id == job_id)
+        return q.order_by(Evento.id.desc()).limit(limite).all()
 
     def obtener_por_id(self, evento_id: int) -> Evento | None:
         """Retorna el evento con el id dado, o None si no existe."""
         return self.session.get(Evento, evento_id)
 
-    def contar(self) -> int:
-        """Total de eventos almacenados."""
+    def contar(self, job_id: int | None = None) -> int:
+        """Total de eventos almacenados (opcionalmente de un solo job)."""
         from sqlalchemy import func
-        return self.session.query(func.count(Evento.id)).scalar() or 0
+        q = self.session.query(func.count(Evento.id))
+        if job_id is not None:
+            q = q.filter(Evento.job_id == job_id)
+        return q.scalar() or 0
 
 
 # ── Repositorio de Zonas ──────────────────────────────────────────────────────
@@ -369,6 +425,12 @@ class RepositorioJobs:
             "estado":    job.estado,
             "rutas":     {k: v for k, v in rutas.items() if v},
         }
+        # Borrar primero las filas dependientes (FK a video_jobs.id) para
+        # evitar violaciones de integridad referencial.
+        for modelo in (Evento, EventoInteligente, Reporte, TrayectoriaPunto, VisitaZona):
+            self.session.query(modelo).filter(
+                modelo.job_id == job_id
+            ).delete(synchronize_session=False)
         self.session.delete(job)
         self.session.flush()
         return info
@@ -388,3 +450,105 @@ class RepositorioJobs:
             job.finalizado_en = ahora
         self.session.flush()
         return len(jobs)
+
+
+# ── Repositorio de Eventos Inteligentes y Reportes (frontend DISPATCH) ─────────
+
+class RepositorioDispatch:
+    """CRUD sobre evento_inteligentes y reportes."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    # ── Eventos inteligentes ──────────────────────────────────────────────────
+    def crear_evento(self, datos: dict) -> EventoInteligente:
+        ev = EventoInteligente(**datos)
+        self.session.add(ev)
+        self.session.flush()
+        return ev
+
+    def listar_eventos(
+        self,
+        job_id: int | None = None,
+        criticidad: str | None = None,
+        limite: int = 500,
+    ) -> list[EventoInteligente]:
+        q = self.session.query(EventoInteligente)
+        if job_id is not None:
+            q = q.filter(EventoInteligente.job_id == job_id)
+        if criticidad:
+            q = q.filter(EventoInteligente.criticidad == criticidad.upper())
+        return q.order_by(EventoInteligente.ts_inicio.asc()).limit(limite).all()
+
+    def contar_eventos(self) -> int:
+        from sqlalchemy import func
+        return self.session.query(func.count(EventoInteligente.id)).scalar() or 0
+
+    def contar_por_criticidad(self) -> dict[str, int]:
+        from sqlalchemy import func
+        rows = (
+            self.session.query(EventoInteligente.criticidad, func.count(EventoInteligente.id))
+            .group_by(EventoInteligente.criticidad)
+            .all()
+        )
+        return {r[0]: int(r[1]) for r in rows}
+
+    def eliminar_eventos_job(self, job_id: int) -> None:
+        self.session.query(EventoInteligente).filter(
+            EventoInteligente.job_id == job_id
+        ).delete(synchronize_session=False)
+        self.session.flush()
+
+    # ── Reportes ──────────────────────────────────────────────────────────────
+    def crear_reporte(self, datos: dict) -> Reporte:
+        rep = Reporte(**datos)
+        self.session.add(rep)
+        self.session.flush()
+        return rep
+
+    def listar_reportes(self, job_id: int | None = None) -> list[Reporte]:
+        q = self.session.query(Reporte)
+        if job_id is not None:
+            q = q.filter(Reporte.job_id == job_id)
+        return q.order_by(Reporte.id.desc()).all()
+
+    def obtener_reporte(self, reporte_id: int) -> Reporte | None:
+        return self.session.get(Reporte, reporte_id)
+
+
+# ── Repositorio de Trayectorias (animación sobre el mapa topológico) ──────────
+
+class RepositorioTrayectorias:
+    """CRUD sobre la tabla 'trayectorias' (muestras de posición de maquinaria)."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def insertar_muchos(self, puntos: list[dict]) -> None:
+        if not puntos:
+            return
+        self.session.bulk_insert_mappings(TrayectoriaPunto, puntos)
+        self.session.flush()
+
+    def listar_por_job(self, job_id: int) -> list[TrayectoriaPunto]:
+        return (
+            self.session.query(TrayectoriaPunto)
+            .filter(TrayectoriaPunto.job_id == job_id)
+            .order_by(TrayectoriaPunto.frame.asc())
+            .all()
+        )
+
+    def existe_para_job(self, job_id: int) -> bool:
+        return (
+            self.session.query(TrayectoriaPunto.id)
+            .filter(TrayectoriaPunto.job_id == job_id)
+            .first()
+            is not None
+        )
+
+    def eliminar_por_job(self, job_id: int) -> None:
+        self.session.query(TrayectoriaPunto).filter(
+            TrayectoriaPunto.job_id == job_id
+        ).delete(synchronize_session=False)
+        self.session.flush()
+

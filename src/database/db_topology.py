@@ -127,6 +127,8 @@ class RepositorioTopologia:
                 nodo_obj.tipo = n_data.get("tipo", nodo_obj.tipo)
                 nodo_obj.pos_x = float(n_data.get("x", 0.0))
                 nodo_obj.pos_y = float(n_data.get("y", 0.0))
+                if n_data.get("radio") is not None:
+                    nodo_obj.radio_px = float(n_data["radio"])
                 mapa_temp_to_db[nid] = nodo_obj.id
                 ids_en_payload.add(nodo_obj.id)
 
@@ -165,6 +167,7 @@ class RepositorioTopologia:
                     tipo=n_data.get("tipo", "CARGUIO"),
                     pos_x=float(n_data.get("x", 0.0)),
                     pos_y=float(n_data.get("y", 0.0)),
+                    radio_px=float(n_data.get("radio", 44.0)),
                 )
                 self.session.add(nuevo)
                 self.session.flush()

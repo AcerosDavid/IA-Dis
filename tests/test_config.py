@@ -25,8 +25,9 @@ def test_settings_defaults():
         assert s.db_url == "sqlite:///data/eventos.db"
         assert s.video_path == ""
         assert s.confidence_threshold == 0.5
-        assert s.track_skip == 3
-        assert s.track_imgsz == 320
+        assert s.track_skip == 5
+        assert s.track_imgsz == 256
+        assert s.forzar_cpu is True
 
 
 def test_settings_desde_entorno():

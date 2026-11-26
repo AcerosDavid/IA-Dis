@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given, settings, HealthCheck
 from hypothesis import strategies as st
 
-from src.database.db import RepositorioEventos
+from src.database.db import RepositorioEventos, RepositorioJobs
 from src.database.models import Base, Evento
 
 
@@ -61,6 +61,38 @@ def test_obtener_por_id_existe(repo):
 def test_obtener_por_id_no_existe(repo):
     """obtener_por_id retorna None para un ID inexistente."""
     assert repo.obtener_por_id(9999) is None
+
+
+def test_eventos_filtrados_por_job(repo, db_session):
+    """obtener_todos/contar pueden limitarse a un job concreto."""
+    jobs = RepositorioJobs(db_session)
+
+    def crear_job(nombre: str):
+        return jobs.crear({
+            "nombre_original": nombre,
+            "ruta_original": nombre,
+            "estado": "completado",
+            "progreso": 100.0,
+            "frame_actual": 10,
+            "total_frames": 10,
+            "fps_video": 30.0,
+            "guardar_db": True,
+            "usar_ocr": False,
+            "usar_clasificador": False,
+            "creado_en": "2026-01-01T00:00:00",
+        })
+
+    job_a = crear_job("a.mp4")
+    job_b = crear_job("b.mp4")
+
+    repo.insertar(make_evento(numero_fotograma=1, job_id=job_a.id))
+    repo.insertar(make_evento(numero_fotograma=2, job_id=job_b.id))
+    repo.insertar(make_evento(numero_fotograma=3))
+
+    assert repo.contar() == 3
+    assert repo.contar(job_id=job_a.id) == 1
+    assert [e.numero_fotograma for e in repo.obtener_todos(job_id=job_a.id)] == [1]
+    assert [e.numero_fotograma for e in repo.obtener_todos(job_id=job_b.id)] == [2]
 
 
 def test_insertar_fallido_no_lanza_excepcion(repo, capsys):

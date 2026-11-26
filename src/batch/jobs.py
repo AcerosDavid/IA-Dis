@@ -160,6 +160,10 @@ class GestorJobs:
         track_skip: int | None = None,
         track_imgsz: int | None = None,
         confianza: float | None = None,
+        nodo_id: int | None = None,
+        descripcion: str | None = None,
+        fecha_grabacion: str | None = None,
+        nombre: str | None = None,
     ) -> dict:
         """
         Crea un nuevo trabajo de análisis.
@@ -177,14 +181,13 @@ class GestorJobs:
 
         # Copiar video a la carpeta del programa
         ruta_local = _copiar_video(ruta_video, self.config.videos_dir)
-        nombre = os.path.basename(ruta_local)
+        nombre_archivo = os.path.basename(ruta_local)
 
         # Obtener metadatos
         info = _probe_video(ruta_local)
 
         # Ruta de salida del video anotado
-        stem, _ = os.path.splitext(nombre)
-        ruta_salida = os.path.join(self.config.output_dir, f"{stem}_anotado.mp4")
+        stem, _ = os.path.splitext(nombre_archivo)
 
         # Crear job en DB
         with get_session() as session:
@@ -208,6 +211,9 @@ class GestorJobs:
                 "guardar_db":         guardar_db,
                 "usar_ocr":           usar_ocr,
                 "usar_clasificador":  usar_clasificador,
+                "nodo_id":            nodo_id,
+                "descripcion":        descripcion,
+                "fecha_grabacion":    fecha_grabacion,
                 "creado_en":          _iso_ahora(),
             })
             job_id = job.id
@@ -347,11 +353,15 @@ class GestorJobs:
                     "total_unicos": job.total_unicos,
                     "confianza_promedio": job.confianza_promedio,
                     "tiempo_procesamiento": job.tiempo_procesamiento,
+                    "ruta_original": job.ruta_original,
                     "ruta_salida": job.ruta_salida,
                     "ruta_reporte_pdf": job.ruta_reporte_pdf,
                     "ruta_reporte_xlsx": job.ruta_reporte_xlsx,
                     "video_disponible": video_disponible,
                     "error_msg": job.error_msg,
+                    "nodo_id": job.nodo_id,
+                    "descripcion": job.descripcion,
+                    "fecha_grabacion": job.fecha_grabacion,
                     "creado_en": job.creado_en,
                     "finalizado_en": job.finalizado_en,
                 })
@@ -375,6 +385,9 @@ class GestorJobs:
             job = RepositorioJobs(session).obtener(job_id)
             if job is None:
                 raise RuntimeError(f"Job {job_id} no encontrado")
+            if job.estado == "cancelado":
+                print(f"[GESTOR JOBS] Job {job_id} cancelado antes de iniciar; se omite.")
+                return
             ruta_original = job.ruta_original
             ruta_salida = job.ruta_salida
             guardar_db = job.guardar_db
@@ -383,13 +396,10 @@ class GestorJobs:
             track_skip = job.track_skip or self.config.track_skip
             track_imgsz = job.track_imgsz or self.config.track_imgsz
             confianza = job.confianza_umbral or self.config.confidence_threshold
-
-        # Marcar como procesando
-        with get_session() as session:
-            RepositorioJobs(session).actualizar(job_id, {
-                "estado": "procesando",
-                "iniciado_en": _iso_ahora(),
-            })
+            # Marcar como procesando en la misma transaccion que la comprobacion
+            # de cancelacion para no pisar una cancelacion concurrente.
+            job.estado = "procesando"
+            job.iniciado_en = _iso_ahora()
 
         # Crear config específica para este job
         config_job = Settings(
@@ -402,6 +412,7 @@ class GestorJobs:
 
         opciones = OpcionesAnalisis(
             guardar_db=guardar_db,
+            job_id=job_id,
             usar_ocr=usar_ocr,
             usar_clasificador=usar_clasif,
             track_skip=track_skip,
@@ -481,8 +492,25 @@ class GestorJobs:
                 })
             raise RuntimeError(est.error)
 
-        # Calcular estadísticas desde la DB
-        stats = self._calcular_stats()
+        # Generar eventos inteligentes ANTES del reporte para que la
+        # narrativa del PDF incluya los eventos del análisis.
+        try:
+            from src.pipeline.eventos_inteligentes import generar_eventos_inteligentes
+            n_ev = generar_eventos_inteligentes(job_id, fps=est.fps_video or job.fps_video or 30.0)
+            print(f"[GESTOR JOBS] Job {job_id}: {n_ev} eventos inteligentes generados")
+        except Exception as e:
+            print(f"[GESTOR JOBS] Error generando eventos inteligentes: {e}")
+
+        # Visitas/estadías por máquina en la zona (insumos del reporte)
+        try:
+            from src.pipeline.despacho import generar_visitas_job
+            n_vis = generar_visitas_job(job_id)
+            print(f"[GESTOR JOBS] Job {job_id}: {n_vis} visitas de maquinaria registradas")
+        except Exception as e:
+            print(f"[GESTOR JOBS] Error generando visitas de despacho: {e}")
+
+        # Calcular estadísticas desde la DB para este job
+        stats = self._calcular_stats(job_id)
 
         # Generar reportes
         ruta_pdf, ruta_xlsx = self._generar_reportes(
@@ -508,18 +536,25 @@ class GestorJobs:
 
         print(f"[GESTOR JOBS] Job {job_id} completado en {elapsed:.1f}s")
 
-    def _calcular_stats(self) -> dict:
-        """Calcula estadísticas de detección desde la DB."""
+    def _calcular_stats(self, job_id: int) -> dict:
+        """Calcula estadísticas de detección desde la DB para un job."""
         from sqlalchemy import func
         try:
             with get_session() as session:
                 from src.database.models import Evento
-                total_detecciones = session.query(func.count(Evento.id)).scalar() or 0
+                filtro = Evento.job_id == job_id
+                total_detecciones = (
+                    session.query(func.count(Evento.id)).filter(filtro).scalar() or 0
+                )
                 total_eventos = total_detecciones
-                conf_avg = session.query(func.avg(Evento.confianza)).scalar() or 0.0
-                # Únicos por tipo_maquina + clase_id (proxy de vehículos únicos)
+                conf_avg = (
+                    session.query(func.avg(Evento.confianza)).filter(filtro).scalar()
+                    or 0.0
+                )
+                # Tipos de maquina distintos vistos en este job
                 total_unicos = (
                     session.query(Evento.tipo_maquina)
+                    .filter(filtro)
                     .distinct().count()
                 )
                 return {
@@ -552,9 +587,12 @@ class GestorJobs:
             ruta_xlsx = os.path.join(self.config.reports_dir, f"{stem}.xlsx")
 
             # Datos del job
+            nodo_id = None
             with get_session() as session:
                 job = RepositorioJobs(session).obtener(job_id)
+                nodo_id = getattr(job, "nodo_id", None)
                 job_data = {
+                    "id": job_id,
                     "nombre": job.nombre_original,
                     "duracion_seg": job.duracion_seg,
                     "resolucion": job.resolucion,
@@ -573,7 +611,88 @@ class GestorJobs:
             generar_reporte_excel(
                 ruta_xlsx, job_data, stats, eventos_contador
             )
+
+            # Registrar el PDF en `reportes` para que aparezca en la UI
+            try:
+                with get_session() as session:
+                    from src.database.db import RepositorioDispatch
+                    RepositorioDispatch(session).crear_reporte({
+                        "job_id": job_id,
+                        "nodo_id": nodo_id,
+                        "tipo": "video",
+                        "titulo": f"Reporte {job_data['nombre']}",
+                        "ruta_archivo": ruta_pdf,
+                        "formato": "pdf",
+                    })
+            except Exception as e:
+                print(f"[GESTOR JOBS] No se pudo registrar el reporte: {e}")
             return ruta_pdf, ruta_xlsx
         except Exception as e:
             print(f"[GESTOR JOBS] Error generando reportes: {e}")
             return None, None
+
+    def generar_reporte_pdf_job(self, job_id: int) -> dict:
+        """
+        Regenera el reporte PDF de un job ya analizado y lo registra
+        en la tabla `reportes`. Pensado para el modulo de Reportes de la UI.
+        """
+        from src.database.models import Evento
+        from src.reports.generador import generar_reporte_pdf
+
+        with get_session() as session:
+            job = RepositorioJobs(session).obtener(job_id)
+            if job is None:
+                raise ValueError(f"Job {job_id} no encontrado")
+            job_data = {
+                "id": job_id,
+                "nombre": job.nombre_original,
+                "duracion_seg": job.duracion_seg,
+                "resolucion": job.resolucion,
+                "fps_originales": job.fps_originales,
+                "modelo": job.modelo,
+                "confianza_umbral": job.confianza_umbral,
+                "track_skip": job.track_skip,
+                "track_imgsz": job.track_imgsz,
+                "dispositivo": job.dispositivo,
+                "creado_en": job.creado_en,
+                "tiempo_procesamiento": job.tiempo_procesamiento,
+            }
+            nodo_id = job.nodo_id
+
+        stats = self._calcular_stats(job_id)
+        eventos_contador = {"aparicion": 0, "desaparicion": 0, "zona": 0}
+        try:
+            with get_session() as session:
+                rows = (
+                    session.query(Evento.tipo_evento_ciclo)
+                    .filter(Evento.job_id == job_id)
+                    .all()
+                )
+                for (tipo,) in rows:
+                    if tipo == "aparicion":
+                        eventos_contador["aparicion"] += 1
+                    elif tipo == "desaparicion":
+                        eventos_contador["desaparicion"] += 1
+                    elif tipo == "zona":
+                        eventos_contador["zona"] += 1
+        except Exception:
+            pass
+
+        stem = f"reporte_{job_id}_{int(time.time())}"
+        ruta_pdf = os.path.join(self.config.reports_dir, f"{stem}.pdf")
+        generar_reporte_pdf(
+            ruta_pdf, job_data, stats, eventos_contador,
+            elapsed=job_data.get("tiempo_procesamiento") or 0.0,
+        )
+
+        with get_session() as session:
+            from src.database.db import RepositorioDispatch
+            RepositorioDispatch(session).crear_reporte({
+                "job_id": job_id,
+                "nodo_id": nodo_id,
+                "tipo": "video",
+                "titulo": f"Reporte {job_data['nombre']}",
+                "ruta_archivo": ruta_pdf,
+                "formato": "pdf",
+            })
+        return {"ruta": ruta_pdf, "job_id": job_id}

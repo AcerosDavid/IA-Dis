@@ -1,1 +1,1 @@
-"""Interfaz de escritorio (Tkinter) de la aplicacion."""
+"""Interfaz de escritorio (Qt/PySide6) de la aplicacion."""

@@ -1,0 +1,74 @@
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Instalar dependencias de build
+        run: python -m pip install --upgrade pip -r requirements-build.txt
+
+      - name: Descargar modelos desde un release (opcional)
+        if: ${{ vars.MODELS_RELEASE_TAG != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path models | Out-Null
+          gh release download "${{ vars.MODELS_RELEASE_TAG }}" `
+            --pattern "best_2.pt" --pattern "best_2.onnx" --dir models --clobber
+
+      - name: Calcular version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF -replace '^refs/tags/v', ''
+          } else {
+            $v = '1.0.0'
+          }
+          "value=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Compilar ejecutable e instalador
+        shell: pwsh
+        run: ./build_windows.ps1 -Clean -Version "${{ steps.version.outputs.value }}"
+
+      - name: Subir artefactos
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiningDispatch-Windows
+          path: |
+            dist/MiningDispatch-Setup.exe
+            dist/MiningDispatch-Windows.zip
+          if-no-files-found: error
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/MiningDispatch-Setup.exe
+            dist/MiningDispatch-Windows.zip
+          generate_release_notes: true

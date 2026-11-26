@@ -8,7 +8,11 @@ import numpy as np
 
 from src.core.drawing import escalar_frame
 from src.pipeline.presencia import calcular_timestamp
-from src.pipeline.runner import OpcionesAnalisis, _evento_desde_mensaje
+from src.pipeline.runner import (
+    OpcionesAnalisis,
+    _evento_desde_mensaje,
+    _RepoEventosConJob,
+)
 
 
 # ─── Timestamps ──────────────────────────────────────────────────────────────
@@ -74,6 +78,24 @@ def test_escalar_frame_reduce_manteniendo_aspecto():
 def test_escalar_frame_no_agranda():
     frame = np.zeros((100, 200, 3), dtype=np.uint8)
     assert escalar_frame(frame, 640).shape == (100, 200, 3)
+
+
+def test_repo_eventos_inyecta_job_id():
+    """El repositorio del runner etiqueta cada evento con su job."""
+
+    class _Captura:
+        def __init__(self) -> None:
+            self.eventos: list[dict] = []
+
+        def insertar(self, evento: dict) -> None:
+            self.eventos.append(evento)
+
+    captura = _Captura()
+    repo = _RepoEventosConJob(captura, job_id=7)
+    repo.insertar({"tipo_maquina": "camion"})
+
+    assert captura.eventos[0]["job_id"] == 7
+    assert captura.eventos[0]["tipo_maquina"] == "camion"
 
 
 def test_opciones_analisis_defaults():

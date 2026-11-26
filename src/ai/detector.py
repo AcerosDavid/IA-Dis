@@ -144,6 +144,7 @@ class Detector:
 
     def load_model(self) -> None:
         cuda = (not self.forzar_cpu) and self._cuda_available()
+        print(f"[INFO] forzar_cpu={self.forzar_cpu}, cuda_available={self._cuda_available()}, will_use_cuda={cuda}")
         if self._tracker_cfg:
             print(f"[INFO] Tracker: BoT-SORT (cfg/botsort_mining.yaml)")
         else:

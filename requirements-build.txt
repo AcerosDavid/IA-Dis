@@ -1,0 +1,16 @@
+# Dependencias para compilar el ejecutable de Windows.
+# Deja fuera OCR (easyocr) y OpenVINO para reducir tamano: el build usa
+# ONNX Runtime (CPU), que ya esta incluido en requirements.txt.
+ultralytics>=8.3.0
+opencv-python-headless>=4.10.0
+onnxruntime>=1.17.0
+onnx>=1.15.0
+sqlalchemy>=2.0.0
+pydantic-settings>=2.5.0
+python-dotenv>=1.0.0
+pillow>=10.0.0
+reportlab>=4.0.0
+openpyxl>=3.1.0
+
+# Empaquetado
+pyinstaller>=6.10.0

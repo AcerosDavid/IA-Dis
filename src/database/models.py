@@ -32,6 +32,7 @@ class Evento(Base):
     __tablename__ = "eventos"
 
     id                = Column(Integer, primary_key=True, autoincrement=True)
+    job_id            = Column(Integer, ForeignKey("video_jobs.id"), nullable=True, index=True)
     timestamp         = Column(String,  nullable=False)   # "HH:MM:SS.mmm"
     tipo_maquina      = Column(String,  nullable=False)
     clase_id          = Column(String,  nullable=False)
@@ -159,6 +160,11 @@ class VideoJob(Base):
 
     # Errores
     error_msg          = Column(Text,    nullable=True)
+
+    # ── Extensión frontend DISPATCH ────────────────────────────────────────────
+    nodo_id            = Column(Integer, ForeignKey("topologia_nodos.id"), nullable=True)
+    descripcion        = Column(Text,    nullable=True)
+    fecha_grabacion    = Column(String,  nullable=True)   # ISO datetime del metraje
 
     # Timestamps
     creado_en          = Column(String,  nullable=False)   # ISO datetime
